@@ -26,7 +26,7 @@ let orientation = 'white';
 let myColor = 'white';
 let P = null; // sfida in corso o appena finita
 let live = null; // ultima analisi mostrata: {fen, lines, depth, cloud}
-const DBS = ['lichess', 'masters', 'player'];
+const DBS = ['masters', 'lichess', 'player'];
 const noStats = () => ({ lichess: null, masters: null, player: null });
 let stats = noStats();
 let opening = null;
@@ -84,8 +84,7 @@ function setLine(startFen, sans, ply = null) {
 }
 
 function pushMove(m) {
-  G.moves = G.moves.slice(0, G.ply);
-  G.moves.push(m);
+  G.moves = [...G.moves.slice(0, G.ply), m];
   G.ply = G.moves.length;
 }
 
@@ -113,7 +112,7 @@ function renderBoard() {
   const fen = curFen();
   const turn = turnOf(fen);
   const last = G.ply ? G.moves[G.ply - 1].uci : null;
-  const can = mode === 'explore' || myTurn();
+  const can = mode !== 'practice' || myTurn();
   const c = new Chess(fen);
   cg.set({
     fen, orientation, turnColor: turn,
@@ -136,10 +135,16 @@ function shapes(fen) {
     return [];
   }
   if (mode === 'report') {
+    const nx = G.ply <= varBase() ? P.main[G.ply] : null;
+    if (nx?.by === 'me' && nx.best && (nx.loss >= 1 || P.review === G.ply + 1)) {
+      const out = [arrow(nx.best.uci, 'green')];
+      const top = P.review === G.ply + 1 && P.book?.ply === P.review && P.book.rows[0];
+      if (top && top.uci !== nx.best.uci) out.push(arrow(top.uci, 'blue'));
+      if (nx.uci !== nx.best.uci && nx.uci !== top?.uci) out.push(arrow(nx.uci, 'red'));
+      return out;
+    }
     const m = G.moves[G.ply - 1];
-    if (m?.best && m.loss >= 1) return [{ ...arrow(m.uci, 'red') }];
-    const nx = G.moves[G.ply];
-    if (nx?.best) return [arrow(nx.best.uci, 'green'), ...(nx.best.uci !== nx.uci ? [arrow(nx.uci, nx.loss >= 5 ? 'red' : 'blue')] : [])];
+    if (m?.best && m.loss >= 5) return [arrow(m.uci, 'red')];
   }
   if (mode !== 'practice' && S.exArrow && S.exEval && live?.fen === fen) return [arrow(normUci(fen, live.lines[0].pv[0]), 'green')];
   return [];
@@ -156,6 +161,7 @@ async function onDrop(from, to) {
   const m = tryMove(fen, from + to + promo);
   if (!m) return renderBoard();
   if (mode === 'practice') return userMove(m);
+  if (G.moves[G.ply]?.san === m.san) return go(G.ply + 1);
   pushMove(m);
   update();
 }
@@ -352,6 +358,9 @@ async function judge(p, rec, { fen, parent, cloud }) {
   rec.after = score(mine);
   const b = tryMove(fen, normUci(fen, best.pv[0]));
   rec.best = b && { san: b.san, uci: b.uci, line: pvSan(fen, best.pv, 6).map((x) => x.san) };
+  rec.opts = res.lines.slice(0, 3)
+    .filter((l, i) => !i || sign * (winPct(best) - winPct(l)) < 5)
+    .map((l) => ({ score: score(l), sans: pvSan(fen, l.pv, 8).map((x) => x.san) }));
   p.total += loss;
   p.worst = Math.max(p.worst, loss);
 }
@@ -449,6 +458,8 @@ async function finish(p) {
   }
   if (!mine.length) return leaveReport(p.from);
   mode = 'report';
+  p.main = G.moves;
+  p.review = null;
   render();
   $('scroll').scrollTop = 0;
   analyzeExplore();
@@ -458,7 +469,133 @@ async function finish(p) {
 const posKey = (fen) => fen.split(' ').slice(0, 4).join(' ');
 const resFor = (fen, color) => results.filter((r) => r.k === posKey(fen) && r.color === color);
 
+// ---------- rivedere una mossa senza perdere il resoconto ----------
+const inVar = () => mode === 'report' && G.moves !== P.main;
+// Quante mosse la linea mostrata ha in comune con la partita
+function varBase() {
+  if (!inVar()) return P.main.length;
+  let i = 0;
+  while (i < G.moves.length && G.moves[i] === P.main[i]) i++;
+  return i;
+}
+
+let playT;
+const stopPlay = () => clearTimeout(playT);
+
+function backToGame(ply) {
+  stopPlay();
+  G.moves = P.main;
+  G.ply = Math.max(0, Math.min(ply, P.main.length));
+}
+
+// Apre la posizione PRIMA della mossa giocata, con le alternative
+function openReview(ply) {
+  backToGame(ply - 1);
+  P.review = ply;
+  if (P.book?.ply !== ply) loadBook(P, ply);
+  update();
+  $('scroll').scrollTop = 0;
+  if (matchMedia('(max-width:780px)').matches) window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function closeReview() {
+  backToGame(P.main.length);
+  P.review = null;
+  update();
+  $('scroll').scrollTop = 0;
+}
+
+// Le mosse dei maestri in quella posizione, ognuna con il seguito piu' giocato.
+// Se i maestri non ci sono mai arrivati, uso i giocatori della fascia scelta.
+async function loadBook(p, ply) {
+  const fen = ply > 1 ? p.main[ply - 2].fen : G.startFen;
+  const b = (p.book = { ply, rows: [], loading: true });
+  const alive = () => P === p && p.book === b;
+  const show = () => { if (alive() && p.review === ply) { renderPrac(); renderBoard(); } };
+  let db = 'masters';
+  let d = await explorer(db, fen);
+  if (!alive()) return;
+  if (!d.error && !d.moves.length && auth.token) { db = 'lichess'; d = await explorer(db, fen, S); }
+  if (!alive()) return;
+  Object.assign(b, { loading: false, db, error: d.error, total: d.total });
+  b.rows = (d.moves || []).slice(0, 3).map((m) => ({ ...m, uci: normUci(fen, m.uci), sans: [m.san] }));
+  show();
+  for (const r of b.rows) {
+    let f = tryMove(fen, r.san)?.fen;
+    for (let i = 0; i < 5 && f; i++) {
+      const x = await explorer(db, f, S);
+      if (!alive() || p.review !== ply || x.error) return;
+      const top = x.moves[0];
+      const m = top && top.n >= 2 && tryMove(f, top.san);
+      if (!m) break;
+      r.sans.push(m.san);
+      f = m.fen;
+    }
+    show();
+  }
+}
+
+// Mostra una linea sulla scacchiera, dalla posizione rivista fino alla mossa n
+function showLine(sans, n, auto) {
+  stopPlay();
+  const base = P.review - 1;
+  let f = base ? P.main[base - 1].fen : G.startFen;
+  const add = [];
+  for (const x of sans) { const m = tryMove(f, x); if (!m) break; add.push(m); f = m.fen; }
+  G.moves = [...P.main.slice(0, base), ...add];
+  if (!auto) { G.ply = base + n; return update(); }
+  G.ply = base;
+  render();
+  const step = () => {
+    if (mode !== 'report' || G.ply >= G.moves.length) return;
+    G.ply++;
+    if (G.ply === G.moves.length) return update();
+    render();
+    playT = setTimeout(step, 900);
+  };
+  playT = setTimeout(step, 350);
+}
+
+const lineOf = (key) => (key[0] === 'b' ? P.book.rows[+key.slice(1)].sans : P.main[P.review - 1].opts[+key.slice(1)].sans);
+
+function lineHtml(key, sans, head, extra = '') {
+  const base = P.review - 1;
+  const here = inVar() ? G.moves.slice(base, G.ply).map((m) => m.san).join(' ') : '';
+  const whole = inVar() ? G.moves.slice(base).map((m) => m.san).join(' ') : '';
+  const cur = whole === sans.join(' ') ? G.ply - base : 0;
+  return `<div class="alt ${cur || (here && whole === sans.join(' ')) ? 'cur' : ''}"><div class="alth">${head}<button class="btn ghost play" data-play="${key}" aria-label="Guarda la linea ${esc(sans.join(' '))}">\u25B6\uFE0E Guarda</button></div>${extra}
+    <div class="altm">${sans.map((x, i) => {
+      const k = plyNum(base + i + 1);
+      return `${i === 0 || !k.endsWith('...') ? `<span class="n">${k}</span>` : ''}<button data-line="${key}" data-k="${i + 1}" class="${cur === i + 1 ? 'on' : ''}">${fig(x)}</button>`;
+    }).join('')}</div></div>`;
+}
+
+function reviewHtml() {
+  const p = P;
+  const m = p.main[p.review - 1];
+  const b = p.book;
+  const mine = p.main.map((x, i) => i + 1).filter((i) => p.main[i - 1].by === 'me');
+  const at = mine.indexOf(p.review);
+  const book = !b || b.loading ? '<p class="hint">Carico le partite\u2026</p>'
+    : b.error ? `<p class="hint">${b.error === 'limit' ? 'Lichess chiede di aspettare un minuto, poi riapri la mossa.' : 'Lichess non risponde.'}</p>`
+    : !b.rows.length ? '<p class="hint">Nessuna partita in questa posizione: restano le linee del motore.</p>'
+    : b.rows.map((r, i) => lineHtml('b' + i, r.sans, `<b class="big">${fig(r.san)}</b><span class="dim">${pct((100 * r.n) / b.total)} delle partite (${compact(r.n)})${r.uci === m.uci ? ', la tua' : ''}</span>`, barHtml(r))).join('');
+  return `<div class="pbox review">
+    <div class="rvtop"><button class="link" data-act="closeReview">\u2190 Risultato</button><span><button class="btn ghost" data-review="${mine[at - 1] || ''}" ${at > 0 ? '' : 'disabled'} aria-label="Tua mossa precedente">\u2039</button> <button class="btn ghost" data-review="${mine[at + 1] || ''}" ${at < mine.length - 1 ? '' : 'disabled'} aria-label="Tua mossa successiva">\u203a</button></span></div>
+    <h2 class="turn">Hai giocato ${plyNum(p.review)}${fig(m.san)}${m.loss == null ? '' : m.loss ? `, <span class="t-${lossClass(m.loss)}">perdi ${pct(m.loss)}</span>` : ', <span class="t-l0">ottima</span>'}</h2>
+    ${m.before ? `<p class="hint">Valutazione ${fmtScore(m.before)} \u2192 ${fmtScore(m.after)}. Tocca una mossa per vederla sulla scacchiera.</p>` : ''}
+    ${inVar() ? '<button class="btn back" data-act="backReview">Torna alla posizione della sfida</button>' : ''}
+  </div>
+  <div class="pbox"><h2><i class="key blue"></i>${b?.db === 'lichess' ? `Mosse dei giocatori ${esc(bandLabel())}` : 'Mosse dei maestri'}</h2>${b?.db === 'lichess' ? '<p class="hint">Nessun maestro \u00e8 arrivato a questa posizione.</p>' : ''}${book}</div>
+  ${m.opts?.length ? `<div class="pbox"><h2><i class="key green"></i>Linee del motore</h2>${m.opts.map((o, i) => lineHtml('e' + i, o.sans, `<b class="big">${fig(o.sans[0])}</b><span class="dim">${fmtScore(o.score)}${o.sans[0] === m.san ? ', la tua' : ''}</span>`)).join('')}</div>` : ''}
+  <div class="pbox btns"><button class="btn" data-retry="${p.review - 1}">Riprova da qui</button></div>`;
+}
+
+// Le tue mosse come pulsanti colorati
+const chips = (mine) => `<div class="chips">${mine.map((m) => `<button data-review="${m.ply}" class="${lossClass(m.loss)} ${P.review === m.ply ? 'on' : ''}"><span>${plyNum(m.ply)}${fig(m.san)}</span><small>${m.loss == null ? '\u2013' : m.loss ? '\u2212' + pct(m.loss) : 'ok'}</small></button>`).join('')}</div>`;
+
 function leaveReport(ply = G.ply) {
+  stopPlay();
   G.moves = G.moves.slice(0, Math.max(ply, G.ply));
   G.ply = ply;
   mode = 'explore';
@@ -467,6 +604,8 @@ function leaveReport(ply = G.ply) {
 }
 
 function retryFrom(ply) {
+  stopPlay();
+  if (P?.main) G.moves = P.main;
   G.ply = ply;
   G.moves = G.moves.slice(0, ply);
   startChallenge();
@@ -500,7 +639,7 @@ function barHtml(m) {
 
 const TABLE = { lichess: 'Giocatori Lichess', masters: 'Maestri' };
 function renderStats() {
-  $('tabs').innerHTML = [['all', 'Tutti'], ['lichess', 'Lichess'], ['masters', 'Maestri'], ['player', S.player ? esc(S.player) : 'Giocatore']]
+  $('tabs').innerHTML = [['all', 'Tutti'], ['masters', 'Maestri'], ['lichess', 'Lichess'], ['player', S.player ? esc(S.player) : 'Giocatore']]
     .map(([k, l]) => `<button data-tab="${k}" aria-pressed="${S.tab === k}">${l}</button>`).join('');
   renderPlayerForm();
   let shown = 0;
@@ -526,7 +665,7 @@ function renderStats() {
       let rows = s.data.moves.slice(0, S.rows);
       const mk = s.mark && s.data.moves.find((m) => m.san === s.mark);
       if (mk && !rows.includes(mk)) rows = [...rows, mk];
-      const can = mode === 'explore' || (mode === 'practice' && !s.prev && myTurn());
+      const can = mode !== 'practice' || (mode === 'practice' && !s.prev && myTurn());
       const min = db === 'player' ? 10 : 30;
       const win = (m) => (100 * (s.color === 'white' ? m.white : m.black)) / m.n;
       body = `<table><thead><tr><th>Mossa</th><th class="r">Partite</th>${db === 'player' ? '<th class="r">Vince</th>' : ''}<th>Bianco / Patta / Nero</th></tr></thead><tbody>${rows.map((m) => `
@@ -605,7 +744,7 @@ function renderMoves() {
   const first = +G.startFen.split(' ')[5] || 1;
   const show = mode === 'report' || (mode === 'practice' && S.prEval !== 'never');
   const cells = G.moves.map((m, i) => {
-    const cls = [i + 1 === G.ply ? 'on' : '', show ? lossClass(m.loss) : '', P && i >= P.from ? 'live' : ''].join(' ');
+    const cls = [i + 1 === G.ply ? 'on' : '', show ? lossClass(m.loss) : '', P && i >= P.from ? 'live' : '', inVar() && i >= varBase() ? 'var' : ''].join(' ');
     return `<button class="${cls}" data-ply="${i + 1}" ${mode === 'practice' ? 'disabled' : ''}>${fig(m.san)}${show && m.loss ? lossMark(m.loss) : ''}</button>`;
   });
   if (cells.length && turnOf(G.startFen) === 'black') cells.unshift('<span class="gap">…</span>');
@@ -678,11 +817,11 @@ function renderLeft() {
       <div class="row"><label>Avversario</label>${pick('source', sources(), 'Avversario')}</div>
     </section>
     <section class="card"><h2>Cosa mostrare</h2>
-      ${[['prLichess', 'Lichess'], ['prMasters', 'Maestri'], ...(S.player ? [['prPlayer', S.player]] : []), ['prEval', 'Valutazione'], ['prArrow', 'Mossa migliore']].map(([k, l]) => `<div class="row"><label>${esc(l)}</label>${pick(k, [['always', 'Sempre'], ['after', 'Dopo'], ['never', 'Mai']], l)}</div>`).join('')}
+      ${[['prMasters', 'Maestri'], ['prLichess', 'Lichess'], ...(S.player ? [['prPlayer', S.player]] : []), ['prEval', 'Valutazione'], ['prArrow', 'Mossa migliore']].map(([k, l]) => `<div class="row"><label>${esc(l)}</label>${pick(k, [['always', 'Sempre'], ['after', 'Dopo'], ['never', 'Mai']], l)}</div>`).join('')}
     </section>`;
   } else {
-    const mine = G.moves.map((m, i) => ({ ...m, ply: i + 1 })).filter((m) => m.by === 'me');
-    el.innerHTML = `<section class="card"><h2>Le tue mosse</h2><ol class="rep">${mine.map((m) => `<li><button data-ply="${m.ply}" class="${m.ply === G.ply ? 'on' : ''}"><span class="n">${plyNum(m.ply)}</span><b>${fig(m.san)}</b><span class="dim">${m.best && m.best.uci !== m.uci && m.loss ? 'meglio ' + fig(m.best.san) : ''}</span><span class="r t-${lossClass(m.loss)}">${m.loss == null ? '–' : m.loss ? '−' + pct(m.loss) : '0%'}</span></button></li>`).join('')}</ol>
+    const mine = P.main.map((m, i) => ({ ...m, ply: i + 1 })).filter((m) => m.by === 'me');
+    el.innerHTML = `<section class="card minecard"><h2>Le tue mosse</h2><ol class="rep">${mine.map((m) => `<li><button data-review="${m.ply}" class="${m.ply === P.review ? 'on' : ''}"><span class="n">${plyNum(m.ply)}</span><b>${fig(m.san)}</b><span class="dim">${m.best && m.best.uci !== m.uci && m.loss ? 'meglio ' + fig(m.best.san) : ''}</span><span class="r t-${lossClass(m.loss)}">${m.loss == null ? '–' : m.loss ? '−' + pct(m.loss) : '0%'}</span></button></li>`).join('')}</ol>
     <p class="hint"><a href="https://lichess.org/analysis/standard/${encodeURI(curFen()).replace(/%20/g, '_')}?color=${P.color}" target="_blank" rel="noopener">Apri questa posizione su Lichess</a></p></section>`;
   }
   if (focus) el.querySelector(`[data-num="${focus}"]`)?.focus();
@@ -723,7 +862,9 @@ function feedback(m) {
 
 function renderReport(el) {
   const p = P;
-  const mine = G.moves.map((m, i) => ({ ...m, ply: i + 1 })).filter((m) => m.by === 'me');
+  if (p.review) { el.innerHTML = reviewHtml(); return; }
+  const mine = p.main.map((m, i) => ({ ...m, ply: i + 1 })).filter((m) => m.by === 'me');
+  const bad = mine.filter((m) => m.loss >= 5);
   const rated = mine.filter((m) => m.loss != null);
   const first = rated[0]?.before;
   const last = rated[rated.length - 1]?.after;
@@ -738,7 +879,9 @@ function renderReport(el) {
     <dl><div><dt>Perdita totale</dt><dd>${pct(p.total)}</dd></div><div><dt>Valutazione (+ Bianco)</dt><dd>${fmtScore(first) || '\u2013'} \u2192 ${fmtScore(last) || '\u2013'}</dd></div><div><dt>Concesso dall\u2019avversario</dt><dd>${pct(p.gift)}</dd></div></dl>
     ${p.hints || p.retries ? `<p class="hint">${[p.hints && `Suggerimenti usati: ${p.hints}`, p.retries && `mosse ripetute: ${p.retries}`].filter(Boolean).join(', ')}.</p>` : ''}
     ${trend(rated, p.color)}
-    <div class="btns"><button class="btn" data-act="again">Rigioca</button>${worst ? `<button class="btn ghost" data-retry="${worst.ply - 1}">Riprova da ${plyNum(worst.ply)}${fig(worst.san)}</button>` : ''}<button class="btn ghost" data-act="leave">Esplora da qui</button></div>
+    <p class="hint">Tocca una tua mossa per vedere le alternative:</p>${chips(mine)}
+    <div class="btns">${bad.length ? `<button class="btn" data-review="${bad[0].ply}">${bad.length === 1 ? 'Rivedi l\u2019errore' : `Rivedi i ${bad.length} errori`}</button>` : ''}<button class="btn ${bad.length ? 'ghost' : ''}" data-act="again">Rigioca</button>${worst ? `<button class="btn ghost" data-retry="${worst.ply - 1}">Riprova da ${plyNum(worst.ply)}${fig(worst.san)}</button>` : ''}<button class="btn ghost" data-act="leave">Esplora da qui</button></div>
+    ${inVar() ? '<button class="btn back" data-act="closeReview">Torna alla sfida</button>' : ''}
   </div>
   ${sel?.by === 'me' ? `<div class="pbox"><h2>${plyNum(G.ply)} ${fig(sel.san)}</h2>${feedback(sel)}</div>` : sel?.src ? oppSel(sel) : ''}`;
 }
@@ -765,6 +908,7 @@ function renderAccount() {
 
 function render() {
   document.body.dataset.mode = mode;
+  document.body.classList.toggle('rv', mode === 'report' && !!P.review);
   renderBoard();
   renderTitle();
   renderEval();
@@ -787,6 +931,7 @@ function update() {
 
 function go(ply) {
   if (mode === 'practice') return;
+  stopPlay();
   G.ply = Math.max(0, Math.min(G.moves.length, ply));
   update();
 }
@@ -798,9 +943,9 @@ function renderSettings() {
   const r = (l, c, note) => `<div class="row wrap"><label>${l}</label>${c}${note ? `<p class="hint">${note}</p>` : ''}</div>`;
   $('settings').querySelector('.body').innerHTML = `
   <h3>Durante la sfida mostra</h3>
-  ${r('Mosse Lichess', seg('prLichess', VIS))}${r('Mosse dei maestri', seg('prMasters', VIS))}${r('Mosse del giocatore scelto', seg('prPlayer', VIS))}${r('Valutazione', seg('prEval', VIS))}${r('Mossa migliore', seg('prArrow', VIS), '\u00abDopo la mossa\u00bb mostra i dati della posizione in cui hai appena giocato, non di quella attuale.')}
+  ${r('Mosse dei maestri', seg('prMasters', VIS))}${r('Mosse Lichess', seg('prLichess', VIS))}${r('Mosse del giocatore scelto', seg('prPlayer', VIS))}${r('Valutazione', seg('prEval', VIS))}${r('Mossa migliore', seg('prArrow', VIS), '\u00abDopo la mossa\u00bb mostra i dati della posizione in cui hai appena giocato, non di quella attuale.')}
   <h3>Mentre esplori mostra</h3>
-  ${r('Mosse Lichess', seg('exLichess', YN))}${r('Mosse dei maestri', seg('exMasters', YN))}${r('Mosse del giocatore scelto', seg('exPlayer', YN))}${r('Valutazione', seg('exEval', YN))}${r('Freccia della mossa migliore', seg('exArrow', YN))}${r('Mosse per tabella', seg('rows', [[3, '3'], [5, '5'], [10, '10']]))}
+  ${r('Mosse dei maestri', seg('exMasters', YN))}${r('Mosse Lichess', seg('exLichess', YN))}${r('Mosse del giocatore scelto', seg('exPlayer', YN))}${r('Valutazione', seg('exEval', YN))}${r('Freccia della mossa migliore', seg('exArrow', YN))}${r('Mosse per tabella', seg('rows', [[3, '3'], [5, '5'], [10, '10']]))}
   <h3>Database e avversario</h3>
   ${r('Elo su Lichess', seg('ratings', bandOpts, true), auth.user?.blitz ? `Il tuo blitz \u00e8 ${auth.user.blitz}. Ogni fascia parte dal numero indicato.` : 'Ogni fascia parte dal numero indicato.')}
   ${r('Cadenza', seg('speeds', Object.entries(SPEEDS), true))}
@@ -911,6 +1056,8 @@ const ACT = {
     renderSide();
   },
   again: () => retryFrom(P.from),
+  closeReview,
+  backReview() { backToGame(P.review - 1); update(); },
   leave: () => leaveReport(),
   reset() { if (mode === 'practice') return toast('Prima interrompi la sfida.'); mode = 'explore'; P = null; setLine(START, []); opening = null; myColor = orientation = 'white'; update(); },
   flip() { orientation = other(orientation); if (mode === 'explore') { myColor = orientation; saveLine(); renderSide(); } renderBoard(); renderEval(); },
@@ -918,7 +1065,7 @@ const ACT = {
 };
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-act],[data-set],[data-level],[data-color],[data-fav],[data-delfav],[data-ply],[data-san],[data-pv],[data-retry],[data-close],[data-tab],[data-player],[data-step]');
+  const t = e.target.closest('[data-act],[data-set],[data-level],[data-color],[data-fav],[data-delfav],[data-ply],[data-san],[data-pv],[data-retry],[data-close],[data-tab],[data-player],[data-step],[data-review],[data-play],[data-line]');
   if (!t) return;
   const d = t.dataset;
   if ('close' in d) t.closest('dialog').close();
@@ -945,10 +1092,16 @@ document.addEventListener('click', (e) => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
     update();
   } else if (d.delfav) { favs = favs.filter((x) => x.id !== d.delfav); store.set('favs', favs); renderSide(); }
-  else if (d.ply) go(+d.ply);
+  else if (d.ply) {
+    const m = G.moves[d.ply - 1];
+    if (mode === 'report' && m === P.main[d.ply - 1] && m.loss >= 5) openReview(+d.ply);
+    else go(+d.ply);
+  } else if (d.review) openReview(+d.review);
+  else if (d.play) showLine(lineOf(d.play), 0, true);
+  else if (d.line) showLine(lineOf(d.line), +d.k);
   else if (d.retry) retryFrom(+d.retry);
   else if (d.san) playSan(d.san);
-  else if (d.pv && mode === 'explore') {
+  else if (d.pv && mode !== 'practice') {
     const l = [...$('lines').querySelectorAll('.ln')].indexOf(t.closest('.ln'));
     for (const m of pvSan(curFen(), live.lines[l].pv, +d.pv + 1)) pushMove(m);
     update();
@@ -959,7 +1112,6 @@ function playSan(san) {
   const m = tryMove(curFen(), san);
   if (!m) return;
   if (mode === 'practice') return myTurn() && userMove(m);
-  if (mode !== 'explore') return;
   if (G.moves[G.ply]?.san === m.san) return go(G.ply + 1);
   pushMove(m);
   update();
