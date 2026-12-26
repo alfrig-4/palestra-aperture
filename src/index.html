@@ -8,31 +8,45 @@
 <meta name="apple-mobile-web-app-title" content="Aperture">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#0c4a50">
+<meta name="theme-color" content="#262421">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="icon" href="icon.png">
 <link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;600;700&display=swap">
 <style>/*CSS*/</style>
 </head>
 <body>
 <header class="top"><h1>Palestra aperture</h1><nav><button id="acc" data-act="account">Collega Lichess</button><button data-act="settings">Impostazioni</button></nav></header>
 <main>
-  <div class="left">
-    <p class="title"><span id="eco" hidden></span><strong id="opname"></strong></p>
-    <div id="stage">
-      <div id="bar" role="img"><span id="barfill"></span><b id="barnum"></b></div>
-      <div class="bwrap"><div id="board"></div></div>
-      <div id="nota"><div id="lines"></div><div id="moves"></div></div>
+  <aside id="left"></aside>
+  <div class="bwrap"><div id="board"></div></div>
+  <div id="bar" role="img"><span id="barfill"></span><b id="barnum"></b></div>
+  <section id="tools">
+    <div id="lines"></div>
+    <div id="scroll">
+      <div id="prac"></div>
+      <div id="moves"></div>
+      <div id="explorer">
+        <div id="tabs" role="group" aria-label="Database"></div>
+        <p class="title"><span id="eco" hidden></span> <strong id="opname"></strong></p>
+        <form id="plform" hidden><input id="plname" maxlength="30" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" list="pllist" placeholder="Username Lichess" aria-label="Username Lichess"><datalist id="pllist"></datalist><button class="btn">Cerca</button><div id="plopts"></div></form>
+        <div id="stats"><section id="st-lichess"></section><section id="st-masters"></section><section id="st-player"></section></div>
+        <p id="stnone" class="ph" hidden></p>
+      </div>
     </div>
     <div class="ctl">
-      <button id="b0" data-act="first" aria-label="Prima mossa">&#x23EE;&#xFE0E;</button><button id="b1" data-act="prev" aria-label="Indietro">&#x25C0;&#xFE0E;</button><button id="b2" data-act="next" aria-label="Avanti">&#x25B6;&#xFE0E;</button><button id="b3" data-act="last" aria-label="Ultima mossa">&#x23ED;&#xFE0E;</button><button data-act="flip">Gira</button>
+      <button id="b0" data-act="first" aria-label="Prima mossa">&#x23EE;&#xFE0E;</button><button id="b1" data-act="prev" aria-label="Indietro">&#x25C0;&#xFE0E;</button><button id="b2" data-act="next" aria-label="Avanti">&#x25B6;&#xFE0E;</button><button id="b3" data-act="last" aria-label="Ultima mossa">&#x23ED;&#xFE0E;</button><button data-act="flip" aria-label="Gira la scacchiera" title="Gira la scacchiera (f)">&#x21C5;</button>
       <button id="quick" class="btn" data-act="start">Sfida</button>
     </div>
-    <div id="stats"><section id="st-lichess"></section><section id="st-masters"></section></div>
-  </div>
-  <aside id="side"></aside>
+  </section>
+  <section id="under">
+    <form id="fenform"><label for="fen">FEN</label><input id="fen" spellcheck="false" autocomplete="off"></form>
+    <form id="load"><label for="paste">PGN</label><textarea id="paste" rows="2" spellcheck="false" placeholder="Incolla le mosse, per esempio 1.d4 Nf6 2.Bg5"></textarea><button class="btn">Carica</button></form>
+    <p><button class="link" data-act="reset">Posizione iniziale</button></p>
+  </section>
 </main>
-<footer><p>Dati e valutazioni cloud: <a href="https://lichess.org" target="_blank" rel="noopener">Lichess</a>. Motore: <a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener">Stockfish.js</a> 19 (GPL-3.0). Scacchiera: <a href="https://github.com/lichess-org/chessground" target="_blank" rel="noopener">Chessground</a> (GPL-3.0).</p></footer>
+<footer><p>Dati e valutazioni cloud: <a href="https://lichess.org" target="_blank" rel="noopener">Lichess</a>. Motore: <a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener">Stockfish.js</a> 19 (GPL-3.0). Scacchiera: <a href="https://github.com/lichess-org/chessground" target="_blank" rel="noopener">Chessground</a> (GPL-3.0). Progetto personale, non affiliato a Lichess.</p></footer>
 <dialog id="settings"><header><h2>Impostazioni</h2><button data-close aria-label="Chiudi">&times;</button></header><div class="body"></div></dialog>
 <dialog id="account"><header><h2>Account Lichess</h2><button data-close aria-label="Chiudi">&times;</button></header><div class="body"></div></dialog>
 <dialog id="promo" aria-label="Scegli il pezzo"></dialog>

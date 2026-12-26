@@ -78,9 +78,53 @@ const cache = new Map();
 let blockedUntil = 0;
 const posKey = (fen) => fen.split(' ').slice(0, 4).join(' ');
 
-// Restituisce {white, draws, black, total, moves, opening} oppure {error: 'auth'|'limit'|'net'}
-export async function explorer(db, fen, { ratings = [], speeds = [] } = {}) {
-  if (db === 'lichess' && !auth.token) return { error: 'auth' };
+const ALL_SPEEDS = ['ultraBullet', 'bullet', 'blitz', 'rapid', 'classical', 'correspondence'];
+
+function parse(d) {
+  const moves = d.moves.map((m) => ({ san: m.san, uci: m.uci, white: m.white, draws: m.draws, black: m.black, n: m.white + m.draws + m.black }));
+  moves.sort((a, b) => b.n - a.n);
+  return { moves, total: d.white + d.draws + d.black, opening: d.opening || null };
+}
+
+// L'archivio per giocatore arriva a righe: la prima volta Lichess indicizza le partite
+// e manda aggiornamenti parziali, l'ultima riga e' quella buona.
+async function lastLine(r, onPartial) {
+  const rd = r.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  let last = null;
+  for (;;) {
+    const { value, done } = await rd.read();
+    buf += done ? dec.decode() : dec.decode(value, { stream: true });
+    const rows = buf.split('\n');
+    buf = done ? '' : rows.pop();
+    for (const x of rows) if (x.trim()) { last = JSON.parse(x); if (!done) onPartial?.(parse(last)); }
+    if (done) return last;
+  }
+}
+
+export async function findPlayer(name) {
+  try {
+    const r = await fetch(API + 'api/user/' + encodeURIComponent(name));
+    if (r.status === 404) return { error: 'none' };
+    if (!r.ok) return { error: 'net' };
+    const u = await r.json();
+    if (u.disabled) return { error: 'none' };
+    const best = Object.entries(u.perfs || {}).filter(([k, v]) => ['bullet', 'blitz', 'rapid', 'classical'].includes(k) && v.games).sort((a, b) => b[1].games - a[1].games)[0];
+    return { name: u.username, info: [u.title, best && `${best[0]} ${best[1].rating}`].filter(Boolean).join(', ') };
+  } catch { return { error: 'net' }; }
+}
+
+export async function suggestPlayers(term) {
+  try {
+    const r = await fetch(API + 'api/player/autocomplete?' + new URLSearchParams({ object: 'true', term }));
+    return r.ok ? (await r.json()).result.slice(0, 8).map((x) => x.name) : [];
+  } catch { return []; }
+}
+
+// Restituisce {total, moves, opening} oppure {error: 'auth'|'limit'|'net'|'abort'}
+export async function explorer(db, fen, { ratings = [], speeds = [], player, color, signal, onPartial } = {}) {
+  if (db !== 'masters' && !auth.token) return { error: 'auth' };
   const p = new URLSearchParams({ fen, moves: 30, topGames: 0 });
   if (db === 'lichess') {
     p.set('variant', 'standard');
@@ -88,22 +132,26 @@ export async function explorer(db, fen, { ratings = [], speeds = [] } = {}) {
     p.set('speeds', speeds.join(','));
     p.set('ratings', ratings.join(','));
   }
-  const key = [db, posKey(fen), db === 'lichess' ? speeds + '|' + ratings : ''].join('#');
+  if (db === 'player') {
+    p.set('player', player);
+    p.set('color', color);
+    p.set('recentGames', 0);
+    p.set('modes', 'rated,casual');
+    p.set('speeds', (speeds.length ? speeds : ALL_SPEEDS).join(','));
+  }
+  const key = [db, posKey(fen), db === 'lichess' ? speeds + '|' + ratings : db === 'player' ? [player.toLowerCase(), color, speeds] : ''].join('#');
   if (cache.has(key)) return cache.get(key);
   if (Date.now() < blockedUntil) return { error: 'limit' };
 
   const job = (async () => {
     try {
-      const r = await fetch(EXP + db + '?' + p, auth.token ? { headers: { Authorization: 'Bearer ' + auth.token } } : {});
+      const r = await fetch(EXP + db + '?' + p, { signal, headers: auth.token ? { Authorization: 'Bearer ' + auth.token } : {} });
       if (r.status === 401) return { error: 'auth' };
       if (r.status === 429) { blockedUntil = Date.now() + 60000; return { error: 'limit' }; }
       if (!r.ok) return { error: 'net' };
-      const d = await r.json();
-      const moves = d.moves.map((m) => ({ san: m.san, uci: m.uci, white: m.white, draws: m.draws, black: m.black, n: m.white + m.draws + m.black }));
-      moves.sort((a, b) => b.n - a.n);
-      return { moves, total: d.white + d.draws + d.black, opening: d.opening || null };
-    } catch {
-      return { error: 'net' };
+      return parse(db === 'player' ? await lastLine(r, onPartial) : await r.json());
+    } catch (e) {
+      return { error: e.name === 'AbortError' ? 'abort' : 'net' };
     }
   })();
   cache.set(key, job);

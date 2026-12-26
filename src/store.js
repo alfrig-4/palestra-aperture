@@ -19,12 +19,14 @@ export const DEFAULTS = {
   // avversario
   source: 'lichess', variety: 'freq',
   // sfida
-  target: 10, maxTotal: 20, maxSingle: 10, onError: 'go', effort: 1200,
+  target: 10, perMove: 2, maxSingle: 10, onError: 'go', effort: 1200,
   // cosa mostrare mentre esplori
-  exLichess: true, exMasters: true, exEval: true, exArrow: false,
+  exLichess: true, exMasters: true, exPlayer: true, exEval: true, exArrow: false,
   // cosa mostrare durante la sfida: always | after | never
-  prLichess: 'after', prMasters: 'after', prEval: 'after', prArrow: 'after',
-  board: 'legno',
+  prLichess: 'after', prMasters: 'after', prPlayer: 'after', prEval: 'after', prArrow: 'after',
+  // giocatore specifico
+  player: '', playerInfo: '', playerColor: 'auto', playerSpeeds: 'all', players: [],
+  tab: 'all', theme: 'auto', board: 'legno',
 };
 
 export const PRESETS = [

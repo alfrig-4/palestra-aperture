@@ -1,7 +1,7 @@
 import { Chess, validateFen } from 'chess.js';
 import { Chessground } from 'chessground';
 import { Engine, winPct, fmtScore } from './engine.js';
-import { auth, canOAuth, explorer, cloudEval } from './lichess.js';
+import { auth, canOAuth, explorer, cloudEval, findPlayer, suggestPlayers } from './lichess.js';
 import { store, DEFAULTS, PRESETS, BANDS } from './store.js';
 
 const START = new Chess().fen();
@@ -26,7 +26,9 @@ let orientation = 'white';
 let myColor = 'white';
 let P = null; // sfida in corso o appena finita
 let live = null; // ultima analisi mostrata: {fen, lines, depth, cloud}
-let stats = { lichess: null, masters: null };
+const DBS = ['lichess', 'masters', 'player'];
+const noStats = () => ({ lichess: null, masters: null, player: null });
+let stats = noStats();
 let opening = null;
 let hint = 0;
 const engine = new Engine();
@@ -34,6 +36,8 @@ engine.onfail = () => { toast('Il motore non parte su questo browser: la valutaz
 
 const fenAt = (i) => (i === 0 ? G.startFen : G.moves[i - 1].fen);
 const curFen = () => fenAt(G.ply);
+// La soglia totale cresce con il numero di mosse
+const limit = (n) => Math.max(S.maxSingle / 2, Math.round(S.perMove * n * 10) / 10);
 const saveSettings = () => store.set('settings', S);
 const saveLine = () => mode === 'explore' && store.set('last', { startFen: G.startFen, moves: G.moves.map((m) => m.san), ply: G.ply, orientation, myColor });
 
@@ -187,15 +191,18 @@ function analyzeExplore() {
 }
 
 // ---------- statistiche ----------
+const KEY = { lichess: 'Lichess', masters: 'Masters', player: 'Player' };
 const visFor = (db) => {
-  if (mode !== 'practice') return S[db === 'lichess' ? 'exLichess' : 'exMasters'] ? 'always' : 'never';
-  return S[db === 'lichess' ? 'prLichess' : 'prMasters'];
+  if (db === 'player' && !S.player) return 'never';
+  if (mode !== 'practice') return S['ex' + KEY[db]] ? 'always' : 'never';
+  return S['pr' + KEY[db]];
 };
+const tabShows = (db) => S.tab === 'all' || S.tab === db;
 
 // Quale posizione descrive la tabella, e quale mossa evidenziare
 function statsTarget(db) {
   const v = visFor(db);
-  if (v === 'never') return null;
+  if (v === 'never' || !tabShows(db)) return null;
   if (mode !== 'practice') return { fen: curFen(), mark: G.moves[G.ply]?.san };
   if (v === 'always') return { fen: curFen() };
   for (let i = G.moves.length - 1; i >= P.from; i--) if (G.moves[i].by === 'me') return { fen: fenAt(i), mark: G.moves[i].san, prev: true };
@@ -204,16 +211,27 @@ function statsTarget(db) {
 
 let statsRun = 0;
 let statsTimer;
+let playerAbort;
+const playerSpeeds = () => (S.playerSpeeds === 'same' ? S.speeds : []);
 function loadStats() {
   clearTimeout(statsTimer);
   statsTimer = setTimeout(async () => {
     const run = ++statsRun;
-    await Promise.all(['lichess', 'masters'].map(async (db) => {
+    playerAbort?.abort();
+    playerAbort = new AbortController();
+    const { signal } = playerAbort;
+    await Promise.all(DBS.map(async (db) => {
       const t = statsTarget(db);
       if (!t || t.wait) { stats[db] = t; return renderStats(); }
-      if (stats[db]?.fen !== t.fen) { stats[db] = { ...t, loading: true }; renderStats(); }
-      const data = await explorer(db, t.fen, S);
-      if (run !== statsRun) return;
+      let opt = S;
+      if (db === 'player') {
+        t.color = S.playerColor === 'auto' ? turnOf(t.fen) : S.playerColor;
+        t.player = S.player;
+        opt = { player: S.player, color: t.color, speeds: playerSpeeds(), signal, onPartial: (data) => { if (run === statsRun) { stats[db] = { ...t, data, partial: true }; renderStats(); } } };
+      }
+      if (stats[db]?.fen !== t.fen || stats[db]?.player !== t.player || stats[db]?.color !== t.color) { stats[db] = { ...t, loading: true }; renderStats(); }
+      const data = await explorer(db, t.fen, opt);
+      if (run !== statsRun || data.error === 'abort') return;
       stats[db] = { ...t, data };
       renderStats();
     }));
@@ -247,12 +265,13 @@ function startChallenge() {
   live = null;
   P = {
     color: myColor, from: G.moves.length, fen: curFen(), name: titleText(), target: S.target,
-    maxTotal: S.maxTotal, maxSingle: S.maxSingle, count: 0, total: 0, worst: 0, hints: 0, retries: 0,
+    maxTotal: limit(S.target), maxSingle: S.maxSingle, count: 0, total: 0, worst: 0, hints: 0, retries: 0,
     busy: false, done: false, judging: 0, notes: [], last: null,
   };
-  stats = { lichess: null, masters: null };
+  stats = noStats();
   window.scrollTo({ top: 0 });
   render();
+  $('scroll').scrollTop = 0;
   loadStats();
   turnOf(curFen()) === P.color ? userTurn(P) : opponentTurn(P);
 }
@@ -388,6 +407,10 @@ async function opponentTurn(p) {
     await human('lichess', S, 'Lichess ' + bandLabel());
     if (S.ratings.length < BANDS.length) await human('lichess', { ratings: BANDS, speeds: S.speeds }, 'Lichess, tutte le fasce');
   }
+  if (S.source === 'player' && S.player) {
+    await human('player', { player: S.player, color: turnOf(fen), speeds: playerSpeeds() }, S.player);
+    await human('lichess', S, 'Lichess ' + bandLabel());
+  }
   if (S.source !== 'engine') await human('masters', {}, 'Maestri');
   if (P !== p || p.done) return;
   if (!mv) {
@@ -427,6 +450,7 @@ async function finish(p) {
   if (!mine.length) return leaveReport(p.from);
   mode = 'report';
   render();
+  $('scroll').scrollTop = 0;
   analyzeExplore();
   loadStats();
 }
@@ -474,34 +498,75 @@ function barHtml(m) {
   return `<span class="wdb" title="${t}" role="img" aria-label="${t}">${seg(m.white, 'w')}${seg(m.draws, 'd')}${seg(m.black, 'l')}</span>`;
 }
 
+const TABLE = { lichess: 'Giocatori Lichess', masters: 'Maestri' };
 function renderStats() {
-  for (const db of ['lichess', 'masters']) {
+  $('tabs').innerHTML = [['all', 'Tutti'], ['lichess', 'Lichess'], ['masters', 'Maestri'], ['player', S.player ? esc(S.player) : 'Giocatore']]
+    .map(([k, l]) => `<button data-tab="${k}" aria-pressed="${S.tab === k}">${l}</button>`).join('');
+  renderPlayerForm();
+  let shown = 0;
+  for (const db of DBS) {
     const s = stats[db];
     const box = $('st-' + db);
-    box.hidden = visFor(db) === 'never';
+    // Il giocatore scelto compare solo se ha partite in questa posizione (la sua scheda lo dice a parole)
+    const empty = db === 'player' && S.tab === 'all' && !(s?.data?.moves?.length || s?.data?.error === 'limit');
+    box.hidden = !tabShows(db) || visFor(db) === 'never' || empty;
     if (box.hidden) continue;
+    shown++;
     const head = db === 'lichess'
-      ? `<h2>Giocatori Lichess</h2><button class="link" data-act="settings">${esc(bandLabel())}, ${S.speeds.map((x) => SPEEDS[x].toLowerCase()).join(' e ')}</button>`
-      : '<h2>Maestri</h2><span class="dim">partite di torneo, 2200+</span>';
+      ? `<h2>${TABLE[db]}</h2><button class="link" data-act="settings">${esc(bandLabel())}, ${S.speeds.map((x) => SPEEDS[x].toLowerCase()).join(' e ')}</button>`
+      : db === 'masters' ? `<h2>${TABLE[db]}</h2><span class="dim">partite di torneo, 2200+</span>`
+      : `<h2>${esc(S.player)}</h2><span class="dim">${[s?.color && 'con il ' + sideName(s.color), S.playerInfo && esc(S.playerInfo)].filter(Boolean).join(', ')}</span>`;
     let body;
-    if (!s || s.loading) body = '<p class="ph">Carico\u2026</p>';
+    if (!s || s.loading) body = `<p class="ph">${db === 'player' ? 'Cerco le sue partite…' : 'Carico…'}</p>`;
     else if (s.wait) body = '<p class="ph">Nascoste: le vedi dopo la tua mossa.</p>';
-    else if (s.data.error === 'auth') body = '<p class="ph">Lichess mostra questi dati solo a chi \u00e8 collegato.<br><button class="btn" data-act="account">Collega Lichess</button></p>';
+    else if (s.data.error === 'auth') body = '<p class="ph">Lichess mostra questi dati solo a chi è collegato.<br><button class="btn" data-act="account">Collega Lichess</button></p>';
     else if (s.data.error) body = `<p class="ph">${s.data.error === 'limit' ? 'Troppe richieste: Lichess chiede di aspettare un minuto.' : 'Lichess non risponde.'}<br><button class="btn" data-act="reload">Riprova</button></p>`;
-    else if (!s.data.moves.length) body = '<p class="ph">Nessuna partita in questa posizione.</p>';
+    else if (!s.data.moves.length) body = `<p class="ph">${s.partial ? 'Lichess sta raccogliendo le sue partite…' : db === 'player' ? `Nessuna partita di ${esc(S.player)} in questa posizione.` : 'Nessuna partita in questa posizione.'}</p>`;
     else {
       let rows = s.data.moves.slice(0, S.rows);
       const mk = s.mark && s.data.moves.find((m) => m.san === s.mark);
       if (mk && !rows.includes(mk)) rows = [...rows, mk];
-      const can = mode === 'explore' || (db && mode === 'practice' && !s.prev && myTurn());
-      body = `<table><thead><tr><th>Mossa</th><th class="r">Partite</th><th>Bianco / Patta / Nero</th></tr></thead><tbody>${rows.map((m) => `
-        <tr class="${m.san === s.mark ? 'mark' : ''} ${m.n < 30 ? 'few' : ''}" ${can ? `data-san="${esc(m.san)}" tabindex="0"` : ''} data-uci="${esc(m.uci)}">
-        <td class="mv">${fig(m.san)}</td><td class="r"><b>${pct((100 * m.n) / s.data.total)}</b> <span class="dim">${compact(m.n)}</span></td><td>${barHtml(m)}</td></tr>`).join('')}</tbody></table>
+      const can = mode === 'explore' || (mode === 'practice' && !s.prev && myTurn());
+      const min = db === 'player' ? 10 : 30;
+      const win = (m) => (100 * (s.color === 'white' ? m.white : m.black)) / m.n;
+      body = `<table><thead><tr><th>Mossa</th><th class="r">Partite</th>${db === 'player' ? '<th class="r">Vince</th>' : ''}<th>Bianco / Patta / Nero</th></tr></thead><tbody>${rows.map((m) => `
+        <tr class="${m.san === s.mark ? 'mark' : ''} ${m.n < min ? 'few' : ''}" ${can ? `data-san="${esc(m.san)}" tabindex="0"` : ''} data-uci="${esc(m.uci)}">
+        <td class="mv">${fig(m.san)}</td><td class="r"><b>${pct((100 * m.n) / s.data.total)}</b> <span class="dim">${compact(m.n)}</span></td>${db === 'player' ? `<td class="r"><b>${pct(win(m))}</b></td>` : ''}<td class="bar">${barHtml(m)}</td></tr>`).join('')}</tbody></table>
         ${s.mark && !mk ? `<p class="note">${fig(s.mark)} non compare in queste partite.</p>` : ''}
-        ${rows.some((m) => m.n < 30) ? '<p class="note">In grigio: meno di 30 partite, percentuali poco affidabili.</p>' : ''}`;
+        ${s.partial ? '<p class="note">Lichess sta ancora raccogliendo le partite: i numeri si aggiornano.</p>' : ''}
+        ${rows.some((m) => m.n < min) ? `<p class="note">Sbiadite: meno di ${min} partite, percentuali poco affidabili.</p>` : ''}`;
     }
-    box.innerHTML = `<header>${head}</header>${s?.prev ? `<p class="note prev">Prima della tua mossa ${fig(s.mark)}</p>` : ''}${body}`;
+    box.innerHTML = `<header>${head}</header>${s?.prev ? `<p class="note">Prima della tua mossa ${fig(s.mark)}</p>` : ''}${body}`;
   }
+  const none = $('stnone');
+  none.hidden = shown > 0 || (S.tab === 'player' && !S.player);
+  none.textContent = 'Nascoste dalle impostazioni.';
+}
+
+function renderPlayerForm() {
+  $('plform').hidden = S.tab !== 'player';
+  if (document.activeElement !== $('plname')) $('plname').value = S.player;
+  const me = auth.user?.name;
+  $('plopts').innerHTML = (S.player ? `<span class="dim">Partite giocate con</span>${seg('playerColor', [['auto', 'Chi muove'], ['white', 'Bianco'], ['black', 'Nero']])}` : '<span class="hint">Scrivi un username di Lichess per vedere le sue mosse in questa posizione. Quelli di Chess.com non funzionano.</span>')
+    + [...new Set([me, ...S.players].filter(Boolean))].filter((n) => n !== S.player).slice(0, 4).map((n) => `<button type="button" class="link" data-player="${esc(n)}">${n === me ? 'Le mie partite' : esc(n)}</button>`).join('')
+    + (S.player ? '<button type="button" class="link" data-player="">Togli</button>' : '');
+}
+
+async function setPlayer(name) {
+  name = name.trim();
+  if (!name) {
+    S.player = S.playerInfo = '';
+    if (S.source === 'player') S.source = 'lichess';
+    return changed('player');
+  }
+  const u = await findPlayer(name);
+  if (u.error) return toast(u.error === 'none' ? `Su Lichess non esiste nessun «${name}».` : 'Lichess non risponde, riprova.');
+  S.player = u.name;
+  S.playerInfo = u.info;
+  S.players = [u.name, ...S.players.filter((n) => n !== u.name)].slice(0, 6);
+  $('plname').blur();
+  $('plname').value = u.name;
+  changed('player');
 }
 
 function evalVisible() {
@@ -512,7 +577,6 @@ function evalVisible() {
 function renderEval() {
   const on = evalVisible() && !engine.failed;
   $('bar').hidden = !on;
-  $('stage').classList.toggle('nobar', !on);
   let s = live?.lines[0];
   if (mode === 'practice' && live?.fen !== curFen() && !live?.prev) s = null;
   if (mode !== 'practice' && live?.fen !== curFen()) s = null;
@@ -529,28 +593,32 @@ function renderEval() {
   box.hidden = !showLines;
   if (!showLines) return;
   const fen = curFen();
-  if (live?.fen !== fen) { box.innerHTML = over() ? '<p class="dim">Partita finita.</p>' : '<p class="dim">Valuto\u2026</p>'; return; }
-  box.innerHTML = live.lines.map((l) => `<div class="ln"><b>${fmtScore(l)}</b><span>${pvSan(fen, l.pv, 7).map((m, i) => `<button data-pv="${i}">${fig(m.san)}</button>`).join(' ')}</span></div>`).join('')
-    + `<p class="dim small">Profondit\u00e0 ${live.depth}${live.cloud ? ', analisi cloud di Lichess' : ''}</p>`;
+  if (live?.fen !== fen) { box.innerHTML = `<div class="ev"><b>–</b><span>${over() ? 'Partita finita' : 'Stockfish 19 sta valutando…'}</span></div>`; return; }
+  box.innerHTML = `<div class="ev"><b>${fmtScore(live.lines[0])}</b><span>${live.cloud ? 'Analisi cloud di Lichess' : 'Stockfish 19'}<br>Profondità ${live.depth}</span></div>`
+    + live.lines.map((l) => `<div class="ln"><b>${fmtScore(l)}</b><span>${pvSan(fen, l.pv, 8).map((m, i) => `<button data-pv="${i}">${fig(m.san)}</button>`).join(' ')}</span></div>`).join('');
 }
 
 const lossClass = (l) => (l == null ? '' : l >= 15 ? 'l3' : l >= 10 ? 'l2' : l >= 5 ? 'l1' : 'l0');
 const lossMark = (l) => (l >= 15 ? '??' : l >= 10 ? '?' : l >= 5 ? '?!' : '');
 
 function renderMoves() {
-  const base = +G.startFen.split(' ')[5] || 1;
-  const offset = turnOf(G.startFen) === 'white' ? 0 : 1;
-  let h = '';
-  G.moves.forEach((m, i) => {
-    const k = i + offset;
-    if (k % 2 === 0 || i === 0) h += `<span class="num">${base + Math.floor(k / 2)}.${k % 2 ? '..' : ''}</span>`;
-    const show = mode === 'report' || (mode === 'practice' && S.prEval !== 'never');
+  const first = +G.startFen.split(' ')[5] || 1;
+  const show = mode === 'report' || (mode === 'practice' && S.prEval !== 'never');
+  const cells = G.moves.map((m, i) => {
     const cls = [i + 1 === G.ply ? 'on' : '', show ? lossClass(m.loss) : '', P && i >= P.from ? 'live' : ''].join(' ');
-    h += `<button class="${cls}" data-ply="${i + 1}" ${mode === 'practice' ? 'disabled' : ''}>${fig(m.san)}${show && m.loss ? lossMark(m.loss) : ''}</button>`;
+    return `<button class="${cls}" data-ply="${i + 1}" ${mode === 'practice' ? 'disabled' : ''}>${fig(m.san)}${show && m.loss ? lossMark(m.loss) : ''}</button>`;
   });
-  $('moves').innerHTML = h || '<p class="dim">Muovi i pezzi, scegli una posizione salvata o incolla un PGN.</p>';
-  const on = $('moves').querySelector('.on');
-  if (on) { const b = $('moves'); b.scrollTop = on.offsetTop - b.clientHeight / 2; b.scrollLeft = on.offsetLeft - b.clientWidth / 2; }
+  if (cells.length && turnOf(G.startFen) === 'black') cells.unshift('<span class="gap">…</span>');
+  let h = '';
+  for (let i = 0; i < cells.length; i += 2) h += `<div class="mr"><span class="num">${first + i / 2}</span>${cells[i]}${cells[i + 1] || ''}</div>`;
+  const box = $('moves');
+  box.innerHTML = h || '<p class="dim">Muovi i pezzi, scegli una posizione salvata o incolla un FEN o un PGN.</p>';
+  const on = box.querySelector('.on');
+  if (on) {
+    const a = on.getBoundingClientRect(), b = box.getBoundingClientRect();
+    box.scrollTop += a.top - b.top - box.clientHeight / 2 + a.height / 2;
+    box.scrollLeft += a.left - b.left - box.clientWidth / 2 + a.width / 2;
+  }
 }
 
 const seg = (key, opts, multi) => `<span class="seg" role="group">${opts.map(([v, l]) => {
@@ -558,61 +626,91 @@ const seg = (key, opts, multi) => `<span class="seg" role="group">${opts.map(([v
   return `<button data-set="${key}" data-v='${JSON.stringify(v)}' ${multi ? 'data-multi' : ''} aria-pressed="${on}">${l}</button>`;
 }).join('')}</span>`;
 const bandOpts = BANDS.map((b) => [b, b === 0 ? '<1000' : b === 2500 ? '2500+' : String(b)]);
-const LEVELS = [['Morbida', 30, 15], ['Normale', 20, 10], ['Severa', 10, 5]];
-const levelSeg = () => `<span class="seg" role="group">${LEVELS.map(([l, a, b]) => `<button data-level="${a},${b}" aria-pressed="${S.maxTotal === a && S.maxSingle === b}">${l}</button>`).join('')}</span>`;
+const LEVELS = [['Morbida', 3, 15], ['Normale', 2, 10], ['Severa', 1, 5]];
+const levelSeg = () => `<span class="seg" role="group">${LEVELS.map(([l, a, b]) => `<button data-level="${a},${b}" aria-pressed="${S.perMove === a && S.maxSingle === b}">${l}</button>`).join('')}</span>`;
+const NUM = { target: [1, 60, 1], perMove: [0.5, 20, 0.5], maxSingle: [1, 100, 1] };
+const stepper = (key, label) => { const [a, b, st] = NUM[key]; return `<span class="step"><button data-step="${key},${-st}" aria-label="Diminuisci">−</button><input type="number" inputmode="decimal" data-num="${key}" min="${a}" max="${b}" step="${st}" value="${S[key]}" aria-label="${label}"><button data-step="${key},${st}" aria-label="Aumenta">+</button></span>`; };
+const sources = () => [['lichess', 'Mosse Lichess'], ['masters', 'Mosse dei maestri'], ...(S.player ? [['player', S.player]] : []), ['engine', 'Stockfish']];
+const pick = (key, opts, label) => `<select data-sel="${key}" aria-label="${esc(label)}">${opts.map(([v, l]) => `<option value="${v}" ${S[key] === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+const fmtPct = (n) => String(n).replace('.', ',') + '%';
+const plyNum = (ply) => { const k = ply - 1 + (turnOf(G.startFen) === 'white' ? 0 : 1); return (+G.startFen.split(' ')[5] || 1) + Math.floor(k / 2) + (k % 2 ? '...' : '.'); };
+let favDraft = false; // l'utente ha scritto un nome suo nel campo Salva
 
 function dots(list) {
   return list.slice(-8).map((r) => `<i class="dot ${r.ok ? 'ok' : 'ko'}" title="${new Date(r.t).toLocaleDateString('it-IT')}: ${r.ok ? 'superata' : 'non superata'}, perdita ${pct(r.total)}"></i>`).join('');
 }
 
 function renderSide() {
-  const el = $('side');
+  renderLeft();
+  renderPrac();
+}
+
+function renderLeft() {
+  const el = $('left');
+  const focus = document.activeElement?.dataset?.num;
   if (mode === 'explore') {
     const rs = resFor(curFen(), myColor);
+    const draft = favDraft && $('favname')?.value;
+    const auto = titleText() === 'Posizione iniziale' ? '' : titleText();
     el.innerHTML = `
-    <section class="card go">
+    <section class="card">
       <h2>Sfida da questa posizione</h2>
       <div class="row"><label>Giochi con</label><span class="seg"><button data-color="white" aria-pressed="${myColor === 'white'}">Bianco</button><button data-color="black" aria-pressed="${myColor === 'black'}">Nero</button></span></div>
-      <div class="row"><label>Mosse</label>${seg('target', [[5, '5'], [10, '10'], [15, '15'], [20, '20']])}</div>
-      <div class="row"><label>Soglia</label>${levelSeg()}</div>
-      <p class="hint">Superi la sfida se in tutto perdi al massimo ${S.maxTotal}% di probabilit\u00e0 di vittoria, senza mai perderne ${S.maxSingle}% in una mossa.</p>
-      <div class="row wrap"><label>Avversario</label>${S.source === 'lichess' ? seg('ratings', bandOpts, true) : `<span>${S.source === 'masters' ? 'Mosse dei maestri' : 'Stockfish'}</span>`}</div>
+      <div class="row"><label>Mosse</label>${stepper('target', 'Numero di mosse')}</div>
+      <div class="row wrap"><label>Avversario</label>${pick('source', sources(), 'Avversario')}${S.source === 'lichess' ? seg('ratings', bandOpts, true) : ''}</div>
+      <div class="row wrap"><label>Soglia</label>${levelSeg()}</div>
+      <p class="hint">Superi la sfida se in tutto perdi al massimo ${fmtPct(limit(S.target))} di probabilità di vittoria, senza mai perderne ${fmtPct(S.maxSingle)} in una mossa.</p>
       <button class="btn big" data-act="start">Inizia la sfida</button>
-      <p class="hint">${rs.length ? dots(rs) + ` ${rs.filter((r) => r.ok).length} superate su ${rs.length}. ` : ''}<button class="link" data-act="settings">Altre impostazioni</button></p>
+      ${rs.length ? `<p class="hint">${dots(rs)} ${rs.filter((r) => r.ok).length} superate su ${rs.length}</p>` : ''}
     </section>
     <section class="card">
       <h2>Posizioni salvate</h2>
       <ul class="favs">${favs.map((f) => {
         const r = results.filter((x) => x.k === f.key && x.color === f.color);
-        return `<li><button class="fav" data-fav="${esc(f.id)}"><i class="pc ${f.color}" title="${sideName(f.color)}"></i><span>${esc(f.name)}</span>${dots(r.slice(-5))}</button><button class="x" data-delfav="${esc(f.id)}" aria-label="Elimina ${esc(f.name)}">\u00d7</button></li>`;
+        return `<li><button class="fav" data-fav="${esc(f.id)}"><i class="pc ${f.color}" title="${sideName(f.color)}"></i><span>${esc(f.name)}</span>${dots(r.slice(-5))}</button><button class="x" data-delfav="${esc(f.id)}" aria-label="Elimina ${esc(f.name)}">×</button></li>`;
       }).join('')}</ul>
-      <form id="savefav"><input id="favname" maxlength="60" placeholder="Nome della posizione" aria-label="Nome della posizione" value="${esc(titleText() === 'Posizione iniziale' ? '' : titleText())}"><button class="btn">Salva</button></form>
-    </section>
-    <section class="card">
-      <h2>Imposta posizione</h2>
-      <form id="load"><textarea id="paste" rows="3" placeholder="Incolla un FEN o un PGN, per esempio 1.d4 Nf6 2.Bg5" aria-label="FEN o PGN"></textarea><div class="btns"><button class="btn">Carica</button><button type="button" class="btn ghost" data-act="reset">Posizione iniziale</button><button type="button" class="btn ghost" data-act="copyfen">Copia FEN</button></div></form>
+      <form id="savefav"><input id="favname" maxlength="60" placeholder="Nome" aria-label="Nome della posizione" value="${esc(draft || auto)}"><button class="btn">Salva</button></form>
     </section>`;
   } else if (mode === 'practice') {
-    const p = P;
-    const l = p.last;
-    const showEval = S.prEval !== 'never';
-    const used = Math.min(100, (100 * p.total) / p.maxTotal);
     el.innerHTML = `
-    <section class="card now">
-      <h2>${p.done ? 'Calcolo il risultato\u2026' : myTurn() ? 'Tocca a te' : 'Risponde l\u2019avversario\u2026'}</h2>
-      <div class="steps">${Array.from({ length: p.target }, (_, i) => { const m = G.moves.filter((x) => x.by === 'me')[i]; return `<i class="${m ? 'did ' + (showEval ? lossClass(m.loss) : '') : ''}"></i>`; }).join('')}</div>
-      <p class="hint">Mossa ${Math.min(p.count + (myTurn() ? 1 : 0), p.target)} di ${p.target}</p>
-      ${showEval ? `<div class="budget"><span style="width:${used}%" class="${p.total > p.maxTotal ? 'out' : ''}"></span></div><p class="hint">Perdita finora ${pct(p.total)} su ${p.maxTotal}%${p.judging ? ', sto valutando\u2026' : ''}</p>` : ''}
+    <section class="card"><h2>Sfida in corso</h2>
+      <div class="row"><label>Mosse</label>${stepper('target', 'Numero di mosse')}</div>
+      <div class="row"><label>Avversario</label>${pick('source', sources(), 'Avversario')}</div>
     </section>
-    ${l ? `<section class="card"><h2>La tua ultima mossa: ${fig(l.san)}</h2>${feedback(l)}</section>` : ''}
-    ${oppNote()}
-    <section class="card"><div class="btns"><button class="btn ghost" data-act="hint" ${myTurn() ? '' : 'disabled'}>${hint === 1 ? 'Mostra la mossa' : 'Suggerimento'}</button><button class="btn ghost" data-act="settings">Impostazioni</button><button class="btn ghost" data-act="quit">Interrompi</button></div></section>`;
-  } else renderReport(el);
+    <section class="card"><h2>Cosa mostrare</h2>
+      ${[['prLichess', 'Lichess'], ['prMasters', 'Maestri'], ...(S.player ? [['prPlayer', S.player]] : []), ['prEval', 'Valutazione'], ['prArrow', 'Mossa migliore']].map(([k, l]) => `<div class="row"><label>${esc(l)}</label>${pick(k, [['always', 'Sempre'], ['after', 'Dopo'], ['never', 'Mai']], l)}</div>`).join('')}
+    </section>`;
+  } else {
+    const mine = G.moves.map((m, i) => ({ ...m, ply: i + 1 })).filter((m) => m.by === 'me');
+    el.innerHTML = `<section class="card"><h2>Le tue mosse</h2><ol class="rep">${mine.map((m) => `<li><button data-ply="${m.ply}" class="${m.ply === G.ply ? 'on' : ''}"><span class="n">${plyNum(m.ply)}</span><b>${fig(m.san)}</b><span class="dim">${m.best && m.best.uci !== m.uci && m.loss ? 'meglio ' + fig(m.best.san) : ''}</span><span class="r t-${lossClass(m.loss)}">${m.loss == null ? '–' : m.loss ? '−' + pct(m.loss) : '0%'}</span></button></li>`).join('')}</ol>
+    <p class="hint"><a href="https://lichess.org/analysis/standard/${encodeURI(curFen()).replace(/%20/g, '_')}?color=${P.color}" target="_blank" rel="noopener">Apri questa posizione su Lichess</a></p></section>`;
+  }
+  if (focus) el.querySelector(`[data-num="${focus}"]`)?.focus();
+}
+
+function renderPrac() {
+  const el = $('prac');
+  if (mode === 'explore') { el.innerHTML = ''; return; }
+  if (mode === 'report') return renderReport(el);
+  const p = P;
+  const l = p.last;
+  const showEval = S.prEval !== 'never';
+  const used = Math.min(100, (100 * p.total) / p.maxTotal);
+  const mine = G.moves.filter((x) => x.by === 'me');
+  el.innerHTML = `
+    <div class="pbox">
+      <h2 class="turn">${p.done ? 'Calcolo il risultato…' : myTurn() ? 'Tocca a te' : 'Risponde l’avversario…'}</h2>
+      <div class="steps" style="--n:${p.target}">${Array.from({ length: p.target }, (_, i) => `<i class="${mine[i] ? 'did ' + (showEval ? lossClass(mine[i].loss) : '') : ''}"></i>`).join('')}</div>
+      <p class="meta"><span>Mossa ${Math.min(p.count + (myTurn() ? 1 : 0), p.target)} di ${p.target}</span>${showEval ? `<span>Perdita ${pct(p.total)} su ${fmtPct(p.maxTotal)}${p.judging ? '…' : ''}</span>` : ''}</p>
+      ${showEval ? `<div class="budget"><span style="width:${used}%" class="${p.total > p.maxTotal ? 'out' : ''}"></span></div>` : ''}
+    </div>
+    ${l ? `<div class="pbox"><h2>La tua ultima mossa: ${fig(l.san)}</h2>${feedback(l)}${oppNote()}</div>` : oppNote() && `<div class="pbox">${oppNote()}</div>`}
+    <div class="pbox btns"><button class="btn ghost" data-act="hint" ${myTurn() ? '' : 'disabled'}>${hint === 1 ? 'Mostra la mossa' : 'Suggerimento'}</button><button class="btn ghost" data-act="quit">Interrompi</button></div>`;
 }
 
 function oppNote() {
   const o = [...G.moves].reverse().find((m) => m.by === 'opp');
-  return o ? `<p class="hint pad">Risposta ${fig(o.san)}: ${esc(o.src)}.</p>` : '';
+  return o ? `<p class="hint">Risposta ${fig(o.san)}: ${esc(o.src)}.</p>` : '';
 }
 
 function feedback(m) {
@@ -632,24 +730,19 @@ function renderReport(el) {
   const worst = rated.reduce((a, m) => (m.loss > (a?.loss || 0) ? m : a), null);
   const sel = G.moves[G.ply - 1];
   const why = p.passed ? '' : !p.complete ? 'Sfida interrotta.' : p.unrated ? 'Alcune mosse non sono state valutate.'
-    : p.worst >= p.maxSingle ? `Una mossa ti \u00e8 costata ${pct(p.worst)}, il limite era ${p.maxSingle}%.` : `Hai perso ${pct(p.total)} in tutto, il limite era ${p.maxTotal}%.`;
-  const base = +G.startFen.split(' ')[5] || 1;
-  const off = turnOf(G.startFen) === 'white' ? 0 : 1;
-  const num = (ply) => { const k = ply - 1 + off; return base + Math.floor(k / 2) + (k % 2 ? '...' : '.'); };
+    : p.worst >= p.maxSingle ? `Una mossa ti \u00e8 costata ${pct(p.worst)}, il limite era ${p.maxSingle}%.` : `Hai perso ${pct(p.total)} in tutto, il limite era ${fmtPct(p.maxTotal)}.`;
   el.innerHTML = `
-  <section class="card verdict ${p.passed ? 'ok' : 'ko'}">
+  <div class="pbox verdict ${p.passed ? 'ok' : 'ko'}">
     <h2>${p.passed ? 'Sfida superata' : 'Sfida non superata'}</h2>
     ${why ? `<p>${why}</p>` : ''}
     <dl><div><dt>Perdita totale</dt><dd>${pct(p.total)}</dd></div><div><dt>Valutazione (+ Bianco)</dt><dd>${fmtScore(first) || '\u2013'} \u2192 ${fmtScore(last) || '\u2013'}</dd></div><div><dt>Concesso dall\u2019avversario</dt><dd>${pct(p.gift)}</dd></div></dl>
     ${p.hints || p.retries ? `<p class="hint">${[p.hints && `Suggerimenti usati: ${p.hints}`, p.retries && `mosse ripetute: ${p.retries}`].filter(Boolean).join(', ')}.</p>` : ''}
     ${trend(rated, p.color)}
-    <div class="btns"><button class="btn" data-act="again">Rigioca</button>${worst ? `<button class="btn ghost" data-retry="${worst.ply - 1}">Riprova da ${num(worst.ply)}${fig(worst.san)}</button>` : ''}<button class="btn ghost" data-act="leave">Esplora da qui</button></div>
-  </section>
-  ${sel?.by === 'me' ? `<section class="card"><h2>${num(G.ply)} ${fig(sel.san)}</h2>${feedback(sel)}</section>` : sel?.src ? oppSel(sel) : ''}
-  <section class="card"><h2>Le tue mosse</h2><ol class="rep">${mine.map((m) => `<li><button data-ply="${m.ply}" class="${m.ply === G.ply ? 'on' : ''}"><span class="n">${num(m.ply)}</span><b>${fig(m.san)}</b><span class="dim">${m.best && m.best.uci !== m.uci && m.loss ? 'meglio ' + fig(m.best.san) : ''}</span><span class="r t-${lossClass(m.loss)}">${m.loss == null ? '\u2013' : m.loss ? '\u2212' + pct(m.loss) : '0%'}</span></button></li>`).join('')}</ol>
-  <p class="hint"><a href="https://lichess.org/analysis/standard/${encodeURI(curFen()).replace(/%20/g, '_')}?color=${p.color}" target="_blank" rel="noopener">Apri questa posizione su Lichess</a></p></section>`;
+    <div class="btns"><button class="btn" data-act="again">Rigioca</button>${worst ? `<button class="btn ghost" data-retry="${worst.ply - 1}">Riprova da ${plyNum(worst.ply)}${fig(worst.san)}</button>` : ''}<button class="btn ghost" data-act="leave">Esplora da qui</button></div>
+  </div>
+  ${sel?.by === 'me' ? `<div class="pbox"><h2>${plyNum(G.ply)} ${fig(sel.san)}</h2>${feedback(sel)}</div>` : sel?.src ? oppSel(sel) : ''}`;
 }
-const oppSel = (m) => `<section class="card"><h2>${fig(m.san)}</h2><p class="hint">${esc(m.src)}.</p></section>`;
+const oppSel = (m) => `<div class="pbox"><h2>${fig(m.san)}</h2><p class="hint">${esc(m.src)}.</p></div>`;
 
 // Andamento della valutazione dal tuo punto di vista
 function trend(rated, color) {
@@ -681,6 +774,8 @@ function render() {
   renderAccount();
   for (const [id, off] of [['b0', !G.ply], ['b1', !G.ply], ['b2', G.ply >= G.moves.length], ['b3', G.ply >= G.moves.length]]) $(id).disabled = off || mode === 'practice';
   $('quick').hidden = mode !== 'explore';
+  if (document.activeElement !== $('fen')) $('fen').value = curFen();
+  document.documentElement.style.colorScheme = { chiaro: 'light', scuro: 'dark' }[S.theme] || '';
 }
 
 function update() {
@@ -703,23 +798,28 @@ function renderSettings() {
   const r = (l, c, note) => `<div class="row wrap"><label>${l}</label>${c}${note ? `<p class="hint">${note}</p>` : ''}</div>`;
   $('settings').querySelector('.body').innerHTML = `
   <h3>Durante la sfida mostra</h3>
-  ${r('Mosse Lichess', seg('prLichess', VIS))}${r('Mosse dei maestri', seg('prMasters', VIS))}${r('Valutazione', seg('prEval', VIS))}${r('Mossa migliore', seg('prArrow', VIS), '\u00abDopo la mossa\u00bb mostra i dati della posizione in cui hai appena giocato, non di quella attuale.')}
+  ${r('Mosse Lichess', seg('prLichess', VIS))}${r('Mosse dei maestri', seg('prMasters', VIS))}${r('Mosse del giocatore scelto', seg('prPlayer', VIS))}${r('Valutazione', seg('prEval', VIS))}${r('Mossa migliore', seg('prArrow', VIS), '\u00abDopo la mossa\u00bb mostra i dati della posizione in cui hai appena giocato, non di quella attuale.')}
   <h3>Mentre esplori mostra</h3>
-  ${r('Mosse Lichess', seg('exLichess', YN))}${r('Mosse dei maestri', seg('exMasters', YN))}${r('Valutazione', seg('exEval', YN))}${r('Freccia della mossa migliore', seg('exArrow', YN))}${r('Mosse per tabella', seg('rows', [[3, '3'], [5, '5'], [10, '10']]))}
+  ${r('Mosse Lichess', seg('exLichess', YN))}${r('Mosse dei maestri', seg('exMasters', YN))}${r('Mosse del giocatore scelto', seg('exPlayer', YN))}${r('Valutazione', seg('exEval', YN))}${r('Freccia della mossa migliore', seg('exArrow', YN))}${r('Mosse per tabella', seg('rows', [[3, '3'], [5, '5'], [10, '10']]))}
   <h3>Database e avversario</h3>
   ${r('Elo su Lichess', seg('ratings', bandOpts, true), auth.user?.blitz ? `Il tuo blitz \u00e8 ${auth.user.blitz}. Ogni fascia parte dal numero indicato.` : 'Ogni fascia parte dal numero indicato.')}
   ${r('Cadenza', seg('speeds', Object.entries(SPEEDS), true))}
-  ${r('L\u2019avversario gioca', seg('source', [['lichess', 'Mosse Lichess'], ['masters', 'Mosse dei maestri'], ['engine', 'Stockfish']]), 'Se nella tua fascia non c\u2019\u00e8 nessuna partita cerca in tutte le fasce, poi tra i maestri. Stockfish entra solo dopo, e non sceglie sempre la mossa migliore.')}
+  ${r('L\u2019avversario gioca', seg('source', sources().map(([v, l]) => [v, esc(l)])), 'Se nella tua fascia non c\u2019\u00e8 nessuna partita cerca in tutte le fasce, poi tra i maestri. Stockfish entra solo dopo, e non sceglie sempre la mossa migliore.')}
   ${r('Scelta della mossa', seg('variety', [['freq', 'Frequenza reale'], ['top5', 'Tra le prime 5'], ['top1', 'La pi\u00f9 giocata']]))}
+  <h3>Giocatore specifico</h3>
+  ${r('Username Lichess', S.player ? `<b>${esc(S.player)}</b>` : '<span class="dim">nessuno</span>', 'Si sceglie dalla scheda Giocatore, sopra le tabelle.')}
+  ${r('Partite giocate con', seg('playerColor', [['auto', 'Chi muove'], ['white', 'Bianco'], ['black', 'Nero']]), '«Chi muove» mostra sempre le mosse fatte da lui.')}
+  ${r('Cadenze', seg('playerSpeeds', [['all', 'Tutte'], ['same', 'Quelle scelte sopra']]))}
   <h3>Regole della sfida</h3>
-  ${r('Mosse da giocare', seg('target', [[5, '5'], [10, '10'], [15, '15'], [20, '20']]))}
+  ${r('Mosse da giocare', stepper('target', 'Mosse da giocare'), 'Da 1 a 60.')}
   ${r('Soglia', levelSeg())}
-  ${r('Perdita totale massima', `<input type="number" data-num="maxTotal" min="1" max="100" value="${S.maxTotal}"> %`)}
-  ${r('Limite per una singola mossa', `<input type="number" data-num="maxSingle" min="1" max="100" value="${S.maxSingle}"> %`)}
+  ${r('Perdita media per mossa, %', stepper('perMove', 'Perdita media per mossa'), `Con ${S.target} mosse il limite totale è ${fmtPct(limit(S.target))}.`)}
+  ${r('Limite per una singola mossa, %', stepper('maxSingle', 'Limite per una singola mossa'))}
   ${r('Se perdi 5% o pi\u00f9 in una mossa', seg('onError', [['go', 'Si continua'], ['retry', 'Riprovi subito']]), 'La perdita conta comunque.')}
   ${r('Analisi del motore', seg('effort', [[600, 'Rapida'], [1200, 'Normale'], [3000, 'Profonda']]))}
-  <h3>Scacchiera</h3>
-  ${r('Colori', seg('board', [['legno', 'Legno'], ['verde', 'Verde'], ['blu', 'Blu']]))}`;
+  <h3>Aspetto</h3>
+  ${r('Tema', seg('theme', [['auto', 'Come il dispositivo'], ['chiaro', 'Chiaro'], ['scuro', 'Scuro']]))}
+  ${r('Scacchiera', seg('board', [['legno', 'Legno'], ['verde', 'Verde'], ['blu', 'Blu']]))}`;
 }
 
 function renderAccountDialog(msg = '') {
@@ -756,7 +856,12 @@ function toast(t) {
 function changed(key) {
   saveSettings();
   if ($('settings').open) renderSettings();
-  if (mode === 'practice') { renderSide(); renderEval(); renderBoard(); loadStats(); return; }
+  if (mode === 'practice' && P && !P.done) {
+    P.target = Math.max(S.target, P.count + 1);
+    P.maxTotal = limit(P.target);
+    P.maxSingle = S.maxSingle;
+  }
+  if (mode === 'practice') { renderStats(); renderSide(); renderMoves(); renderEval(); renderBoard(); loadStats(); return; }
   render();
   if (/^ex|effort/.test(key)) analyzeExplore();
   loadStats();
@@ -765,6 +870,9 @@ function changed(key) {
 function loadText(t) {
   t = t.trim();
   if (!t) return;
+  if (mode === 'practice') return toast('Prima interrompi la sfida.');
+  mode = 'explore';
+  P = null;
   if ((t.split(/\s/)[0].match(/\//g) || []).length === 7) {
     const p = t.split(/\s+/);
     const fen = [p[0], p[1] || 'w', p[2] || '-', p[3] || '-', p[4] || '0', p[5] || '1'].join(' ');
@@ -804,17 +912,19 @@ const ACT = {
   },
   again: () => retryFrom(P.from),
   leave: () => leaveReport(),
-  reset() { setLine(START, []); opening = null; myColor = orientation = 'white'; update(); },
-  copyfen() { navigator.clipboard?.writeText(curFen()).then(() => toast('FEN copiato.'), () => toast(curFen())); },
+  reset() { if (mode === 'practice') return toast('Prima interrompi la sfida.'); mode = 'explore'; P = null; setLine(START, []); opening = null; myColor = orientation = 'white'; update(); },
   flip() { orientation = other(orientation); if (mode === 'explore') { myColor = orientation; saveLine(); renderSide(); } renderBoard(); renderEval(); },
   first: () => go(0), prev: () => go(G.ply - 1), next: () => go(G.ply + 1), last: () => go(G.moves.length),
 };
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-act],[data-set],[data-level],[data-color],[data-fav],[data-delfav],[data-ply],[data-san],[data-pv],[data-retry],[data-close]');
+  const t = e.target.closest('[data-act],[data-set],[data-level],[data-color],[data-fav],[data-delfav],[data-ply],[data-san],[data-pv],[data-retry],[data-close],[data-tab],[data-player],[data-step]');
   if (!t) return;
   const d = t.dataset;
   if ('close' in d) t.closest('dialog').close();
+  else if (d.tab) { S.tab = d.tab; saveSettings(); renderStats(); loadStats(); if (d.tab === 'player' && !S.player) $('plname').focus(); }
+  else if ('player' in d) setPlayer(d.player);
+  else if (d.step) { const [k, x] = d.step.split(','); setNum(k, S[k] + +x); }
   else if (d.act) ACT[d.act]();
   else if (d.set) {
     const v = JSON.parse(d.v);
@@ -825,7 +935,7 @@ document.addEventListener('click', (e) => {
       if (d.set === 'ratings') { S.ratings.sort((a, b) => a - b); S.ratingsAuto = false; }
     } else S[d.set] = v;
     changed(d.set);
-  } else if (d.level) { [S.maxTotal, S.maxSingle] = d.level.split(',').map(Number); changed('level'); }
+  } else if (d.level) { [S.perMove, S.maxSingle] = d.level.split(',').map(Number); changed('level'); }
   else if (d.color) { myColor = orientation = d.color; saveLine(); render(); }
   else if (d.fav) {
     const f = favs.find((x) => x.id === d.fav);
@@ -858,8 +968,11 @@ function playSan(san) {
 document.addEventListener('submit', async (e) => {
   e.preventDefault();
   if (e.target.id === 'load') loadText($('paste').value);
+  if (e.target.id === 'fenform') { $('fen').blur(); loadText($('fen').value); }
+  if (e.target.id === 'plform') setPlayer($('plname').value);
   if (e.target.id === 'savefav') {
     const name = $('favname').value.trim() || titleText();
+    favDraft = false;
     favs = [...favs, withKey({ id: 'f' + Date.now(), name, color: myColor, fen: G.startFen === START ? null : G.startFen, moves: G.moves.slice(0, G.ply).map((m) => m.san) })];
     store.set('favs', favs);
     renderSide();
@@ -872,14 +985,29 @@ document.addEventListener('submit', async (e) => {
     onLogged(r.user);
   }
 });
-document.addEventListener('change', (e) => {
-  const k = e.target.dataset?.num;
-  if (!k) return;
-  S[k] = Math.max(1, Math.min(100, +e.target.value || DEFAULTS[k]));
+function setNum(k, v) {
+  const [a, b] = NUM[k];
+  v = Math.round((Number.isFinite(v) ? v : DEFAULTS[k]) * 10) / 10;
+  if (k === 'target') v = Math.round(v);
+  S[k] = Math.max(a, Math.min(b, v));
+  if (k === 'target' && mode === 'practice' && P) S[k] = Math.max(S[k], P.count + 1);
   changed(k);
+}
+document.addEventListener('change', (e) => {
+  const d = e.target.dataset || {};
+  if (d.num) setNum(d.num, parseFloat(e.target.value.replace(',', '.')));
+  if (d.sel) { S[d.sel] = e.target.value; changed(d.sel); }
+});
+let sugT;
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'favname') favDraft = true;
+  if (e.target.id !== 'plname') return;
+  clearTimeout(sugT);
+  const v = e.target.value.trim();
+  if (v.length >= 3) sugT = setTimeout(async () => { const l = await suggestPlayers(v); $('pllist').replaceChildren(...l.map((n) => new Option(n))); }, 250);
 });
 document.addEventListener('keydown', (e) => {
-  if (e.target.matches('input,textarea') || document.querySelector('dialog[open]')) return;
+  if (e.target.matches('input,textarea,select') || document.querySelector('dialog[open]')) return;
   if (e.key === 'Enter' && e.target.dataset?.san) return playSan(e.target.dataset.san);
   const f = { ArrowLeft: 'prev', ArrowRight: 'next', Home: 'first', End: 'last', f: 'flip' }[e.key];
   if (f) { e.preventDefault(); ACT[f](); }
