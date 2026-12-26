@@ -441,6 +441,7 @@ tr.few td{opacity:.55}
 
 .row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:7px 0}
 .row label{flex:0 1 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.row.wrap{flex-wrap:wrap}.row.wrap label{white-space:normal}.row .seg,.row .step{flex:none}.row select{flex:0 1 auto;max-width:134px}.row.wrap .seg{flex:0 1 auto}.row .hint{flex-basis:100%;margin:0}
+.row:has(>[data-sel=source]) label{flex:none}
 .hint{font-size:13px;color:var(--dim);margin:5px 0}
 .seg{display:inline-flex;flex-wrap:wrap;gap:3px}
 .seg button{min-height:31px;padding:0 9px;border-radius:3px;background:var(--soft);border:1px solid var(--line);font-size:13px}
