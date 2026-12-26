@@ -474,6 +474,22 @@ input,textarea,select{width:100%;min-height:36px;padding:5px 9px;border:1px soli
 .t-l0{color:var(--ok)}.t-l1{color:var(--l1)}.t-l2{color:var(--l2)}.t-l3{color:var(--l3)}
 .num2{white-space:nowrap}
 .verdict h2{font-size:21px!important;line-height:1.2}.verdict.ok h2{color:var(--ok)!important}.verdict.ko h2{color:var(--l3)!important}
+.mr .var{font-style:italic;color:var(--acc)}
+.chips{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 12px}
+.chips button{flex:1 0 58px;max-width:92px;padding:4px 3px;border-radius:3px;background:var(--soft);border:1px solid var(--line);border-bottom:3px solid var(--dim);line-height:1.25;font-weight:600;color:var(--strong);font-size:13px}
+.chips button:hover{background:var(--sel)}.chips small{display:block;font-size:11.5px;font-weight:400;color:var(--dim)}
+.chips .l0{border-bottom-color:var(--ok)}.chips .l1{border-bottom-color:var(--l1)}.chips .l2{border-bottom-color:var(--l2)}.chips .l3{border-bottom-color:var(--l3)}
+.rvtop{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.rvtop .btn{min-width:40px;font-size:18px;padding:0}.rvtop .link{min-height:36px;font-size:14px}
+.review .turn{margin-bottom:2px!important}
+.back{width:100%;margin-top:8px}
+.key{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:7px}.key.blue{background:#003088}.key.green{background:#15781b}
+@media(prefers-color-scheme:dark){.key.blue{background:#4a78d0}.key.green{background:#4ca552}}
+.alt{padding:8px 0;border-top:1px solid var(--line)}.alt.cur{background:var(--soft);margin:0 -14px;padding:8px 14px}
+.alth{display:flex;align-items:center;gap:8px}.alth .dim{flex:1;font-size:13px}.alth .big{font-size:17px;color:var(--strong)}
+.play{min-height:32px;padding:0 10px;font-size:13px;white-space:nowrap}
+.alt .wdb{margin:5px 0 2px}
+.altm{display:flex;flex-wrap:wrap;align-items:center;gap:1px;margin-top:4px}.altm .n{color:var(--dim);font-size:12.5px;margin-left:5px}
+.altm button{padding:3px 6px;border-radius:3px;font-size:14.5px}.altm button:hover{background:var(--sel)}.altm .on{background:var(--sel);font-weight:700;color:var(--strong)}
 dl{margin:8px 0}dl div{display:flex;justify-content:space-between;gap:10px;padding:3px 0}dd{font-weight:700;color:var(--strong);white-space:nowrap}dt{color:var(--dim)}
 .trend{margin:6px 0 10px}.trend svg{width:100%;max-height:96px;display:block}.trend polyline{fill:none;stroke:#d59120;stroke-width:2.2;stroke-linejoin:round}.trend line{stroke:var(--dim);stroke-width:1;opacity:.6}.trend circle{fill:var(--l3)}
 figcaption{font-size:12px;color:var(--dim)}
@@ -510,6 +526,7 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
   main{display:flex;flex-direction:column;align-items:stretch;padding:0 0 16px;gap:0}
   .bwrap{width:min(100vw,calc(100svh - 230px));width:round(down,min(100vw,100svh - 230px),8px);margin:0 auto;order:1}
   cg-board{border-radius:0}
+  .rv .bwrap{position:sticky;top:0;z-index:5;width:min(100vw,50svh);width:round(down,min(100vw,50svh),8px);box-shadow:0 0 0 100vw var(--bg);clip-path:inset(0 -100vw)}
   #bar{order:0;height:14px;margin:0;border-radius:0}
   #barfill{inset:0 auto 0 0;height:100%!important;width:var(--w,50%);transition:width .4s}
   #bar::after{inset:0 auto 0 50%;width:2px;height:100%}
@@ -528,6 +545,7 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
   td{padding-block:6px}#tabs button{height:42px}
   #left{order:3;display:flex;padding:12px 10px 0}#under{order:4;padding:14px 12px 0}
   .seg button{min-height:38px;padding:0 11px}.step button{width:46px;height:42px}.step input{height:42px;width:58px!important}
+  .minecard{display:none}[data-mode=report] #left:not(:has(.x)){padding:0}.play{min-height:40px}.altm button{padding:8px 8px}.chips button{min-height:46px}
   .btn{min-height:42px}.fav{min-height:42px}.x{width:42px;height:42px}
   input,textarea,select,.card select{font-size:16px;min-height:42px}
 }
@@ -549,7 +567,7 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
         <div id="tabs" role="group" aria-label="Database"></div>
         <p class="title"><span id="eco" hidden></span> <strong id="opname"></strong></p>
         <form id="plform" hidden><input id="plname" maxlength="30" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" list="pllist" placeholder="Username Lichess" aria-label="Username Lichess"><datalist id="pllist"></datalist><button class="btn">Cerca</button><div id="plopts"></div></form>
-        <div id="stats"><section id="st-lichess"></section><section id="st-masters"></section><section id="st-player"></section></div>
+        <div id="stats"><section id="st-masters"></section><section id="st-lichess"></section><section id="st-player"></section></div>
         <p id="stnone" class="ph" hidden></p>
       </div>
     </div>
@@ -6342,7 +6360,7 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
   var myColor = "white";
   var P = null;
   var live = null;
-  var DBS = ["lichess", "masters", "player"];
+  var DBS = ["masters", "lichess", "player"];
   var noStats = () => ({ lichess: null, masters: null, player: null });
   var stats = noStats();
   var opening = null;
@@ -6396,8 +6414,7 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
     G.ply = ply == null ? G.moves.length : Math.min(ply, G.moves.length);
   }
   function pushMove(m) {
-    G.moves = G.moves.slice(0, G.ply);
-    G.moves.push(m);
+    G.moves = [...G.moves.slice(0, G.ply), m];
     G.ply = G.moves.length;
   }
   var cg = Chessground($("board"), {
@@ -6420,7 +6437,7 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
     const fen = curFen();
     const turn = turnOf(fen);
     const last2 = G.ply ? G.moves[G.ply - 1].uci : null;
-    const can = mode === "explore" || myTurn();
+    const can = mode !== "practice" || myTurn();
     const c = new Chess(fen);
     cg.set({
       fen,
@@ -6444,10 +6461,16 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
       return [];
     }
     if (mode === "report") {
+      const nx = G.ply <= varBase() ? P.main[G.ply] : null;
+      if (nx?.by === "me" && nx.best && (nx.loss >= 1 || P.review === G.ply + 1)) {
+        const out = [arrow(nx.best.uci, "green")];
+        const top = P.review === G.ply + 1 && P.book?.ply === P.review && P.book.rows[0];
+        if (top && top.uci !== nx.best.uci) out.push(arrow(top.uci, "blue"));
+        if (nx.uci !== nx.best.uci && nx.uci !== top?.uci) out.push(arrow(nx.uci, "red"));
+        return out;
+      }
       const m = G.moves[G.ply - 1];
-      if (m?.best && m.loss >= 1) return [{ ...arrow(m.uci, "red") }];
-      const nx = G.moves[G.ply];
-      if (nx?.best) return [arrow(nx.best.uci, "green"), ...nx.best.uci !== nx.uci ? [arrow(nx.uci, nx.loss >= 5 ? "red" : "blue")] : []];
+      if (m?.best && m.loss >= 5) return [arrow(m.uci, "red")];
     }
     if (mode !== "practice" && S.exArrow && S.exEval && live?.fen === fen) return [arrow(normUci(fen, live.lines[0].pv[0]), "green")];
     return [];
@@ -6463,6 +6486,7 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
     const m = tryMove(fen, from + to + promo);
     if (!m) return renderBoard();
     if (mode === "practice") return userMove2(m);
+    if (G.moves[G.ply]?.san === m.san) return go(G.ply + 1);
     pushMove(m);
     update();
   }
@@ -6685,6 +6709,7 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
     rec.after = score(mine);
     const b = tryMove(fen, normUci(fen, best.pv[0]));
     rec.best = b && { san: b.san, uci: b.uci, line: pvSan(fen, best.pv, 6).map((x) => x.san) };
+    rec.opts = res.lines.slice(0, 3).filter((l, i) => !i || sign * (winPct(best) - winPct(l)) < 5).map((l) => ({ score: score(l), sans: pvSan(fen, l.pv, 8).map((x) => x.san) }));
     p.total += loss;
     p.worst = Math.max(p.worst, loss);
   }
@@ -6788,6 +6813,8 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
     }
     if (!mine.length) return leaveReport(p.from);
     mode = "report";
+    p.main = G.moves;
+    p.review = null;
     render4();
     $("scroll").scrollTop = 0;
     analyzeExplore();
@@ -6795,7 +6822,128 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
   }
   var posKey2 = (fen) => fen.split(" ").slice(0, 4).join(" ");
   var resFor = (fen, color) => results.filter((r) => r.k === posKey2(fen) && r.color === color);
+  var inVar = () => mode === "report" && G.moves !== P.main;
+  function varBase() {
+    if (!inVar()) return P.main.length;
+    let i = 0;
+    while (i < G.moves.length && G.moves[i] === P.main[i]) i++;
+    return i;
+  }
+  var playT;
+  var stopPlay = () => clearTimeout(playT);
+  function backToGame(ply) {
+    stopPlay();
+    G.moves = P.main;
+    G.ply = Math.max(0, Math.min(ply, P.main.length));
+  }
+  function openReview(ply) {
+    backToGame(ply - 1);
+    P.review = ply;
+    if (P.book?.ply !== ply) loadBook(P, ply);
+    update();
+    $("scroll").scrollTop = 0;
+    if (matchMedia("(max-width:780px)").matches) window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+  function closeReview() {
+    backToGame(P.main.length);
+    P.review = null;
+    update();
+    $("scroll").scrollTop = 0;
+  }
+  async function loadBook(p, ply) {
+    const fen = ply > 1 ? p.main[ply - 2].fen : G.startFen;
+    const b = p.book = { ply, rows: [], loading: true };
+    const alive = () => P === p && p.book === b;
+    const show = () => {
+      if (alive() && p.review === ply) {
+        renderPrac();
+        renderBoard();
+      }
+    };
+    let db = "masters";
+    let d = await explorer(db, fen);
+    if (!alive()) return;
+    if (!d.error && !d.moves.length && auth.token) {
+      db = "lichess";
+      d = await explorer(db, fen, S);
+    }
+    if (!alive()) return;
+    Object.assign(b, { loading: false, db, error: d.error, total: d.total });
+    b.rows = (d.moves || []).slice(0, 3).map((m) => ({ ...m, uci: normUci(fen, m.uci), sans: [m.san] }));
+    show();
+    for (const r of b.rows) {
+      let f = tryMove(fen, r.san)?.fen;
+      for (let i = 0; i < 5 && f; i++) {
+        const x = await explorer(db, f, S);
+        if (!alive() || p.review !== ply || x.error) return;
+        const top = x.moves[0];
+        const m = top && top.n >= 2 && tryMove(f, top.san);
+        if (!m) break;
+        r.sans.push(m.san);
+        f = m.fen;
+      }
+      show();
+    }
+  }
+  function showLine(sans, n, auto) {
+    stopPlay();
+    const base = P.review - 1;
+    let f = base ? P.main[base - 1].fen : G.startFen;
+    const add = [];
+    for (const x of sans) {
+      const m = tryMove(f, x);
+      if (!m) break;
+      add.push(m);
+      f = m.fen;
+    }
+    G.moves = [...P.main.slice(0, base), ...add];
+    if (!auto) {
+      G.ply = base + n;
+      return update();
+    }
+    G.ply = base;
+    render4();
+    const step2 = () => {
+      if (mode !== "report" || G.ply >= G.moves.length) return;
+      G.ply++;
+      if (G.ply === G.moves.length) return update();
+      render4();
+      playT = setTimeout(step2, 900);
+    };
+    playT = setTimeout(step2, 350);
+  }
+  var lineOf = (key) => key[0] === "b" ? P.book.rows[+key.slice(1)].sans : P.main[P.review - 1].opts[+key.slice(1)].sans;
+  function lineHtml(key, sans, head, extra = "") {
+    const base = P.review - 1;
+    const here = inVar() ? G.moves.slice(base, G.ply).map((m) => m.san).join(" ") : "";
+    const whole = inVar() ? G.moves.slice(base).map((m) => m.san).join(" ") : "";
+    const cur = whole === sans.join(" ") ? G.ply - base : 0;
+    return `<div class="alt ${cur || here && whole === sans.join(" ") ? "cur" : ""}"><div class="alth">${head}<button class="btn ghost play" data-play="${key}" aria-label="Guarda la linea ${esc(sans.join(" "))}">\u25B6\uFE0E Guarda</button></div>${extra}
+    <div class="altm">${sans.map((x, i) => {
+      const k = plyNum(base + i + 1);
+      return `${i === 0 || !k.endsWith("...") ? `<span class="n">${k}</span>` : ""}<button data-line="${key}" data-k="${i + 1}" class="${cur === i + 1 ? "on" : ""}">${fig(x)}</button>`;
+    }).join("")}</div></div>`;
+  }
+  function reviewHtml() {
+    const p = P;
+    const m = p.main[p.review - 1];
+    const b = p.book;
+    const mine = p.main.map((x, i) => i + 1).filter((i) => p.main[i - 1].by === "me");
+    const at = mine.indexOf(p.review);
+    const book = !b || b.loading ? '<p class="hint">Carico le partite\u2026</p>' : b.error ? `<p class="hint">${b.error === "limit" ? "Lichess chiede di aspettare un minuto, poi riapri la mossa." : "Lichess non risponde."}</p>` : !b.rows.length ? '<p class="hint">Nessuna partita in questa posizione: restano le linee del motore.</p>' : b.rows.map((r, i) => lineHtml("b" + i, r.sans, `<b class="big">${fig(r.san)}</b><span class="dim">${pct(100 * r.n / b.total)} delle partite (${compact(r.n)})${r.uci === m.uci ? ", la tua" : ""}</span>`, barHtml(r))).join("");
+    return `<div class="pbox review">
+    <div class="rvtop"><button class="link" data-act="closeReview">\u2190 Risultato</button><span><button class="btn ghost" data-review="${mine[at - 1] || ""}" ${at > 0 ? "" : "disabled"} aria-label="Tua mossa precedente">\u2039</button> <button class="btn ghost" data-review="${mine[at + 1] || ""}" ${at < mine.length - 1 ? "" : "disabled"} aria-label="Tua mossa successiva">\u203A</button></span></div>
+    <h2 class="turn">Hai giocato ${plyNum(p.review)}${fig(m.san)}${m.loss == null ? "" : m.loss ? `, <span class="t-${lossClass(m.loss)}">perdi ${pct(m.loss)}</span>` : ', <span class="t-l0">ottima</span>'}</h2>
+    ${m.before ? `<p class="hint">Valutazione ${fmtScore(m.before)} \u2192 ${fmtScore(m.after)}. Tocca una mossa per vederla sulla scacchiera.</p>` : ""}
+    ${inVar() ? '<button class="btn back" data-act="backReview">Torna alla posizione della sfida</button>' : ""}
+  </div>
+  <div class="pbox"><h2><i class="key blue"></i>${b?.db === "lichess" ? `Mosse dei giocatori ${esc(bandLabel())}` : "Mosse dei maestri"}</h2>${b?.db === "lichess" ? '<p class="hint">Nessun maestro \xE8 arrivato a questa posizione.</p>' : ""}${book}</div>
+  ${m.opts?.length ? `<div class="pbox"><h2><i class="key green"></i>Linee del motore</h2>${m.opts.map((o, i) => lineHtml("e" + i, o.sans, `<b class="big">${fig(o.sans[0])}</b><span class="dim">${fmtScore(o.score)}${o.sans[0] === m.san ? ", la tua" : ""}</span>`)).join("")}</div>` : ""}
+  <div class="pbox btns"><button class="btn" data-retry="${p.review - 1}">Riprova da qui</button></div>`;
+  }
+  var chips = (mine) => `<div class="chips">${mine.map((m) => `<button data-review="${m.ply}" class="${lossClass(m.loss)} ${P.review === m.ply ? "on" : ""}"><span>${plyNum(m.ply)}${fig(m.san)}</span><small>${m.loss == null ? "\u2013" : m.loss ? "\u2212" + pct(m.loss) : "ok"}</small></button>`).join("")}</div>`;
   function leaveReport(ply = G.ply) {
+    stopPlay();
     G.moves = G.moves.slice(0, Math.max(ply, G.ply));
     G.ply = ply;
     mode = "explore";
@@ -6803,6 +6951,8 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
     update();
   }
   function retryFrom(ply) {
+    stopPlay();
+    if (P?.main) G.moves = P.main;
     G.ply = ply;
     G.moves = G.moves.slice(0, ply);
     startChallenge();
@@ -6834,7 +6984,7 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
   }
   var TABLE = { lichess: "Giocatori Lichess", masters: "Maestri" };
   function renderStats() {
-    $("tabs").innerHTML = [["all", "Tutti"], ["lichess", "Lichess"], ["masters", "Maestri"], ["player", S.player ? esc(S.player) : "Giocatore"]].map(([k, l]) => `<button data-tab="${k}" aria-pressed="${S.tab === k}">${l}</button>`).join("");
+    $("tabs").innerHTML = [["all", "Tutti"], ["masters", "Maestri"], ["lichess", "Lichess"], ["player", S.player ? esc(S.player) : "Giocatore"]].map(([k, l]) => `<button data-tab="${k}" aria-pressed="${S.tab === k}">${l}</button>`).join("");
     renderPlayerForm();
     let shown = 0;
     for (const db of DBS) {
@@ -6855,7 +7005,7 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
         let rows = s.data.moves.slice(0, S.rows);
         const mk = s.mark && s.data.moves.find((m) => m.san === s.mark);
         if (mk && !rows.includes(mk)) rows = [...rows, mk];
-        const can = mode === "explore" || mode === "practice" && !s.prev && myTurn();
+        const can = mode !== "practice" || mode === "practice" && !s.prev && myTurn();
         const min = db === "player" ? 10 : 30;
         const win = (m) => 100 * (s.color === "white" ? m.white : m.black) / m.n;
         body = `<table><thead><tr><th>Mossa</th><th class="r">Partite</th>${db === "player" ? '<th class="r">Vince</th>' : ""}<th>Bianco / Patta / Nero</th></tr></thead><tbody>${rows.map((m) => `
@@ -6927,7 +7077,7 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
     const first = +G.startFen.split(" ")[5] || 1;
     const show = mode === "report" || mode === "practice" && S.prEval !== "never";
     const cells = G.moves.map((m, i) => {
-      const cls = [i + 1 === G.ply ? "on" : "", show ? lossClass(m.loss) : "", P && i >= P.from ? "live" : ""].join(" ");
+      const cls = [i + 1 === G.ply ? "on" : "", show ? lossClass(m.loss) : "", P && i >= P.from ? "live" : "", inVar() && i >= varBase() ? "var" : ""].join(" ");
       return `<button class="${cls}" data-ply="${i + 1}" ${mode === "practice" ? "disabled" : ""}>${fig(m.san)}${show && m.loss ? lossMark(m.loss) : ""}</button>`;
     });
     if (cells.length && turnOf(G.startFen) === "black") cells.unshift('<span class="gap">\u2026</span>');
@@ -7002,11 +7152,11 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
       <div class="row"><label>Avversario</label>${pick("source", sources(), "Avversario")}</div>
     </section>
     <section class="card"><h2>Cosa mostrare</h2>
-      ${[["prLichess", "Lichess"], ["prMasters", "Maestri"], ...S.player ? [["prPlayer", S.player]] : [], ["prEval", "Valutazione"], ["prArrow", "Mossa migliore"]].map(([k, l]) => `<div class="row"><label>${esc(l)}</label>${pick(k, [["always", "Sempre"], ["after", "Dopo"], ["never", "Mai"]], l)}</div>`).join("")}
+      ${[["prMasters", "Maestri"], ["prLichess", "Lichess"], ...S.player ? [["prPlayer", S.player]] : [], ["prEval", "Valutazione"], ["prArrow", "Mossa migliore"]].map(([k, l]) => `<div class="row"><label>${esc(l)}</label>${pick(k, [["always", "Sempre"], ["after", "Dopo"], ["never", "Mai"]], l)}</div>`).join("")}
     </section>`;
     } else {
-      const mine = G.moves.map((m, i) => ({ ...m, ply: i + 1 })).filter((m) => m.by === "me");
-      el.innerHTML = `<section class="card"><h2>Le tue mosse</h2><ol class="rep">${mine.map((m) => `<li><button data-ply="${m.ply}" class="${m.ply === G.ply ? "on" : ""}"><span class="n">${plyNum(m.ply)}</span><b>${fig(m.san)}</b><span class="dim">${m.best && m.best.uci !== m.uci && m.loss ? "meglio " + fig(m.best.san) : ""}</span><span class="r t-${lossClass(m.loss)}">${m.loss == null ? "\u2013" : m.loss ? "\u2212" + pct(m.loss) : "0%"}</span></button></li>`).join("")}</ol>
+      const mine = P.main.map((m, i) => ({ ...m, ply: i + 1 })).filter((m) => m.by === "me");
+      el.innerHTML = `<section class="card minecard"><h2>Le tue mosse</h2><ol class="rep">${mine.map((m) => `<li><button data-review="${m.ply}" class="${m.ply === P.review ? "on" : ""}"><span class="n">${plyNum(m.ply)}</span><b>${fig(m.san)}</b><span class="dim">${m.best && m.best.uci !== m.uci && m.loss ? "meglio " + fig(m.best.san) : ""}</span><span class="r t-${lossClass(m.loss)}">${m.loss == null ? "\u2013" : m.loss ? "\u2212" + pct(m.loss) : "0%"}</span></button></li>`).join("")}</ol>
     <p class="hint"><a href="https://lichess.org/analysis/standard/${encodeURI(curFen()).replace(/%20/g, "_")}?color=${P.color}" target="_blank" rel="noopener">Apri questa posizione su Lichess</a></p></section>`;
     }
     if (focus) el.querySelector(`[data-num="${focus}"]`)?.focus();
@@ -7046,7 +7196,12 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
   }
   function renderReport(el) {
     const p = P;
-    const mine = G.moves.map((m, i) => ({ ...m, ply: i + 1 })).filter((m) => m.by === "me");
+    if (p.review) {
+      el.innerHTML = reviewHtml();
+      return;
+    }
+    const mine = p.main.map((m, i) => ({ ...m, ply: i + 1 })).filter((m) => m.by === "me");
+    const bad = mine.filter((m) => m.loss >= 5);
     const rated = mine.filter((m) => m.loss != null);
     const first = rated[0]?.before;
     const last2 = rated[rated.length - 1]?.after;
@@ -7060,7 +7215,9 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
     <dl><div><dt>Perdita totale</dt><dd>${pct(p.total)}</dd></div><div><dt>Valutazione (+ Bianco)</dt><dd>${fmtScore(first) || "\u2013"} \u2192 ${fmtScore(last2) || "\u2013"}</dd></div><div><dt>Concesso dall\u2019avversario</dt><dd>${pct(p.gift)}</dd></div></dl>
     ${p.hints || p.retries ? `<p class="hint">${[p.hints && `Suggerimenti usati: ${p.hints}`, p.retries && `mosse ripetute: ${p.retries}`].filter(Boolean).join(", ")}.</p>` : ""}
     ${trend(rated, p.color)}
-    <div class="btns"><button class="btn" data-act="again">Rigioca</button>${worst ? `<button class="btn ghost" data-retry="${worst.ply - 1}">Riprova da ${plyNum(worst.ply)}${fig(worst.san)}</button>` : ""}<button class="btn ghost" data-act="leave">Esplora da qui</button></div>
+    <p class="hint">Tocca una tua mossa per vedere le alternative:</p>${chips(mine)}
+    <div class="btns">${bad.length ? `<button class="btn" data-review="${bad[0].ply}">${bad.length === 1 ? "Rivedi l\u2019errore" : `Rivedi i ${bad.length} errori`}</button>` : ""}<button class="btn ${bad.length ? "ghost" : ""}" data-act="again">Rigioca</button>${worst ? `<button class="btn ghost" data-retry="${worst.ply - 1}">Riprova da ${plyNum(worst.ply)}${fig(worst.san)}</button>` : ""}<button class="btn ghost" data-act="leave">Esplora da qui</button></div>
+    ${inVar() ? '<button class="btn back" data-act="closeReview">Torna alla sfida</button>' : ""}
   </div>
   ${sel?.by === "me" ? `<div class="pbox"><h2>${plyNum(G.ply)} ${fig(sel.san)}</h2>${feedback(sel)}</div>` : sel?.src ? oppSel(sel) : ""}`;
   }
@@ -7085,6 +7242,7 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
   }
   function render4() {
     document.body.dataset.mode = mode;
+    document.body.classList.toggle("rv", mode === "report" && !!P.review);
     renderBoard();
     renderTitle();
     renderEval();
@@ -7105,6 +7263,7 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
   }
   function go(ply) {
     if (mode === "practice") return;
+    stopPlay();
     G.ply = Math.max(0, Math.min(G.moves.length, ply));
     update();
   }
@@ -7114,9 +7273,9 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
     const r = (l, c, note) => `<div class="row wrap"><label>${l}</label>${c}${note ? `<p class="hint">${note}</p>` : ""}</div>`;
     $("settings").querySelector(".body").innerHTML = `
   <h3>Durante la sfida mostra</h3>
-  ${r("Mosse Lichess", seg("prLichess", VIS))}${r("Mosse dei maestri", seg("prMasters", VIS))}${r("Mosse del giocatore scelto", seg("prPlayer", VIS))}${r("Valutazione", seg("prEval", VIS))}${r("Mossa migliore", seg("prArrow", VIS), "\xABDopo la mossa\xBB mostra i dati della posizione in cui hai appena giocato, non di quella attuale.")}
+  ${r("Mosse dei maestri", seg("prMasters", VIS))}${r("Mosse Lichess", seg("prLichess", VIS))}${r("Mosse del giocatore scelto", seg("prPlayer", VIS))}${r("Valutazione", seg("prEval", VIS))}${r("Mossa migliore", seg("prArrow", VIS), "\xABDopo la mossa\xBB mostra i dati della posizione in cui hai appena giocato, non di quella attuale.")}
   <h3>Mentre esplori mostra</h3>
-  ${r("Mosse Lichess", seg("exLichess", YN))}${r("Mosse dei maestri", seg("exMasters", YN))}${r("Mosse del giocatore scelto", seg("exPlayer", YN))}${r("Valutazione", seg("exEval", YN))}${r("Freccia della mossa migliore", seg("exArrow", YN))}${r("Mosse per tabella", seg("rows", [[3, "3"], [5, "5"], [10, "10"]]))}
+  ${r("Mosse dei maestri", seg("exMasters", YN))}${r("Mosse Lichess", seg("exLichess", YN))}${r("Mosse del giocatore scelto", seg("exPlayer", YN))}${r("Valutazione", seg("exEval", YN))}${r("Freccia della mossa migliore", seg("exArrow", YN))}${r("Mosse per tabella", seg("rows", [[3, "3"], [5, "5"], [10, "10"]]))}
   <h3>Database e avversario</h3>
   ${r("Elo su Lichess", seg("ratings", bandOpts, true), auth.user?.blitz ? `Il tuo blitz \xE8 ${auth.user.blitz}. Ogni fascia parte dal numero indicato.` : "Ogni fascia parte dal numero indicato.")}
   ${r("Cadenza", seg("speeds", Object.entries(SPEEDS), true))}
@@ -7250,6 +7409,11 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
       renderSide();
     },
     again: () => retryFrom(P.from),
+    closeReview,
+    backReview() {
+      backToGame(P.review - 1);
+      update();
+    },
     leave: () => leaveReport(),
     reset() {
       if (mode === "practice") return toast("Prima interrompi la sfida.");
@@ -7276,7 +7440,7 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
     last: () => go(G.moves.length)
   };
   document.addEventListener("click", (e) => {
-    const t = e.target.closest("[data-act],[data-set],[data-level],[data-color],[data-fav],[data-delfav],[data-ply],[data-san],[data-pv],[data-retry],[data-close],[data-tab],[data-player],[data-step]");
+    const t = e.target.closest("[data-act],[data-set],[data-level],[data-color],[data-fav],[data-delfav],[data-ply],[data-san],[data-pv],[data-retry],[data-close],[data-tab],[data-player],[data-step],[data-review],[data-play],[data-line]");
     if (!t) return;
     const d = t.dataset;
     if ("close" in d) t.closest("dialog").close();
@@ -7321,10 +7485,16 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
       favs = favs.filter((x) => x.id !== d.delfav);
       store.set("favs", favs);
       renderSide();
-    } else if (d.ply) go(+d.ply);
+    } else if (d.ply) {
+      const m = G.moves[d.ply - 1];
+      if (mode === "report" && m === P.main[d.ply - 1] && m.loss >= 5) openReview(+d.ply);
+      else go(+d.ply);
+    } else if (d.review) openReview(+d.review);
+    else if (d.play) showLine(lineOf(d.play), 0, true);
+    else if (d.line) showLine(lineOf(d.line), +d.k);
     else if (d.retry) retryFrom(+d.retry);
     else if (d.san) playSan(d.san);
-    else if (d.pv && mode === "explore") {
+    else if (d.pv && mode !== "practice") {
       const l = [...$("lines").querySelectorAll(".ln")].indexOf(t.closest(".ln"));
       for (const m of pvSan(curFen(), live.lines[l].pv, +d.pv + 1)) pushMove(m);
       update();
@@ -7334,7 +7504,6 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
     const m = tryMove(curFen(), san);
     if (!m) return;
     if (mode === "practice") return myTurn() && userMove2(m);
-    if (mode !== "explore") return;
     if (G.moves[G.ply]?.san === m.san) return go(G.ply + 1);
     pushMove(m);
     update();
