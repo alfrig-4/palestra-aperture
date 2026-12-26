@@ -91,6 +91,7 @@ function setLine(startFen, sans, ply = null) {
 
 function pushMove(m) {
   G.moves = [...G.moves.slice(0, G.ply), m];
+  if (mode === 'report' && !P.review) browse();
   G.ply = G.moves.length;
 }
 
@@ -492,6 +493,25 @@ function backToGame(ply) {
   G.ply = Math.max(0, Math.min(ply, P.main.length));
 }
 
+function browse() {
+  if (P.browse) return;
+  P.browse = true;
+  $('scroll').scrollTop = 0;
+}
+
+// La mossa che ha portato alla posizione mostrata, in poche righe
+function browseHtml() {
+  const v = inVar();
+  const m = G.moves[G.ply - 1];
+  const next = !v && P.main[G.ply];
+  const what = !m ? '<p>Posizione iniziale.</p>'
+    : v && G.ply > varBase() ? `<p>Variante: <b>${plyNum(G.ply)}${fig(m.san)}</b></p>`
+    : m.by === 'me' ? `<p><b>${plyNum(G.ply)}${fig(m.san)}</b>, tua. ${m.before ? `<b class="t-${sevClass(m)}">${verdict(m)}.</b> ${evalLine(m)}` : ''}</p>`
+    : m.by === 'opp' ? `<p><b>${plyNum(G.ply)}${fig(m.san)}</b>, avversario. ${next?.gain >= 0.5 ? `<b>Ti concede ${plain(next.gain)}.</b> ` : ''}<span class="dim">${esc(m.src)}.</span></p>`
+    : `<p><b>${plyNum(G.ply)}${fig(m.san)}</b>, prima della sfida.</p>`;
+  return `<div class="pbox brw"><div class="rvtop"><button class="link" data-act="closeReview">\u2190 Risultato</button>${v ? '<button class="link" data-act="backLine">Torna alla partita</button>' : m?.by === 'me' && m.before ? `<button class="link" data-review="${G.ply}">Vedi le alternative</button>` : ''}</div>${what}</div>`;
+}
+
 // Apre la posizione PRIMA della mossa giocata, con le alternative
 function openReview(ply) {
   backToGame(ply - 1);
@@ -505,6 +525,7 @@ function openReview(ply) {
 function closeReview() {
   backToGame(P.main.length);
   P.review = null;
+  P.browse = false;
   update();
   $('scroll').scrollTop = 0;
 }
@@ -718,7 +739,7 @@ function evalVisible() {
 }
 
 function renderEval() {
-  const on = evalVisible() && !engine.failed;
+  const on = evalVisible() && (!engine.failed || !!live?.cloud);
   $('bar').hidden = !on;
   let s = live?.lines[0];
   if (mode === 'practice' && live?.fen !== curFen() && !live?.prev) s = null;
@@ -875,6 +896,7 @@ function feedback(m) {
 function renderReport(el) {
   const p = P;
   if (p.review) { el.innerHTML = reviewHtml(); return; }
+  if (p.browse) { el.innerHTML = browseHtml(); return; }
   const mine = p.main.map((m, i) => ({ ...m, ply: i + 1 })).filter((m) => m.by === 'me');
   const bad = mine.filter((m) => m.sev >= 2);
   const rated = mine.filter((m) => m.loss != null);
@@ -945,6 +967,8 @@ function update() {
 function go(ply) {
   if (mode === 'practice') return;
   stopPlay();
+  // Scorrendo la partita finita, al posto del resoconto si vede la posizione con le analisi
+  if (mode === 'report' && !inVar()) { P.review = null; browse(); }
   G.ply = Math.max(0, Math.min(G.moves.length, ply));
   update();
 }
@@ -1071,6 +1095,7 @@ const ACT = {
   },
   again: () => retryFrom(P.from),
   closeReview,
+  backLine() { backToGame(varBase()); update(); },
   backReview() { backToGame(P.review - 1); update(); },
   leave: () => leaveReport(),
   reset() { if (mode === 'practice') return toast('Prima interrompi la sfida.'); mode = 'explore'; P = null; setLine(START, []); opening = null; myColor = orientation = 'white'; update(); },

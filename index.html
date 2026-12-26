@@ -482,6 +482,7 @@ input,textarea,select{width:100%;min-height:36px;padding:5px 9px;border:1px soli
 .chips .l0{border-bottom-color:var(--ok)}.chips .l1{border-bottom-color:var(--l1)}.chips .l2{border-bottom-color:var(--l2)}.chips .l3{border-bottom-color:var(--l3)}
 .rvtop{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.rvtop .btn{min-width:40px;font-size:18px;padding:0}.rvtop .link{min-height:36px;font-size:14px}
 .review .turn{margin-bottom:2px!important}
+.brw .rvtop{margin-bottom:2px}.brw .link{min-height:30px}
 .back{width:100%;margin-top:8px}
 .key{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:7px}.key.blue{background:#003088}.key.green{background:#15781b}
 @media(prefers-color-scheme:dark){.key.blue{background:#4a78d0}.key.green{background:#4ca552}}
@@ -528,7 +529,9 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
   main{display:flex;flex-direction:column;align-items:stretch;padding:0 0 16px;gap:0}
   .bwrap{width:min(100vw,calc(100svh - 230px));width:round(down,min(100vw,100svh - 230px),8px);margin:0 auto;order:1}
   cg-board{border-radius:0}
-  .rv .bwrap{position:sticky;top:0;z-index:5;width:min(100vw,50svh);width:round(down,min(100vw,50svh),8px);box-shadow:0 0 0 100vw var(--bg);clip-path:inset(0 -100vw)}
+  [data-mode=report]{--rb:min(100vw,50svh);--rb:round(down,min(100vw,50svh),8px)}
+  [data-mode=report] .bwrap{position:sticky;top:0;z-index:5;width:var(--rb);box-shadow:0 0 0 100vw var(--bg);clip-path:inset(0 -100vw)}
+  [data-mode=report] .ctl{position:sticky;top:var(--rb);z-index:4}
   #bar{order:0;height:14px;margin:0;border-radius:0}
   #barfill{inset:0 auto 0 0;height:100%!important;width:var(--w,50%);transition:width .4s}
   #bar::after{inset:0 auto 0 50%;width:2px;height:100%}
@@ -543,7 +546,7 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
   #moves p{padding:8px 6px;white-space:normal}
   .ctl{order:1;border-bottom:1px solid var(--line)}.ctl>button{height:48px}
   #prac{order:2}#lines{order:3}#explorer{order:4}
-  #lines .ln:nth-child(n+4){display:none}
+  body:not([data-mode=report]) #lines .ln:nth-child(n+4){display:none}
   td{padding-block:6px}#tabs button{height:42px}
   #left{order:3;display:flex;padding:12px 10px 0}#under{order:4;padding:14px 12px 0}
   .seg button{min-height:38px;padding:0 11px}.step button{width:46px;height:42px}.step input{height:42px;width:58px!important}
@@ -6007,7 +6010,18 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
         this.fail();
       }
     }
+    // Un telefono puo' sospendere il motore: se non risponde piu', si riparte da capo
+    restart(j) {
+      if (this.job !== j) return;
+      this.w.terminate();
+      this.job = null;
+      this.ready = false;
+      if (j.cancelled || j.again) j.resolve(null);
+      else this.queue.unshift({ ...j, lines: [], again: true });
+      this.start();
+    }
     fail() {
+      clearTimeout(this.dog);
       this.failed = true;
       for (const j of [this.job, ...this.queue]) j?.resolve(null);
       this.job = null;
@@ -6029,6 +6043,7 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
       } else if (l.startsWith("bestmove") && this.job) {
         const j = this.job;
         this.job = null;
+        clearTimeout(this.dog);
         const lines = j.lines.filter(Boolean);
         j.resolve(j.cancelled || !lines.length ? null : { lines, depth: lines[0].depth });
         this.next();
@@ -6059,6 +6074,8 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
     next() {
       if (!this.ready || this.job || !this.queue.length) return;
       const j = this.job = this.queue.shift();
+      clearTimeout(this.dog);
+      this.dog = setTimeout(() => this.restart(j), (j.movetime || 1e3) + 6e3);
       this.send("setoption name MultiPV value " + (j.multipv || 1));
       this.send("position fen " + j.fen);
       this.send(
@@ -6462,6 +6479,7 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
   }
   function pushMove(m) {
     G.moves = [...G.moves.slice(0, G.ply), m];
+    if (mode === "report" && !P.review) browse();
     G.ply = G.moves.length;
   }
   var cg = Chessground($("board"), {
@@ -6881,6 +6899,18 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
     G.moves = P.main;
     G.ply = Math.max(0, Math.min(ply, P.main.length));
   }
+  function browse() {
+    if (P.browse) return;
+    P.browse = true;
+    $("scroll").scrollTop = 0;
+  }
+  function browseHtml() {
+    const v = inVar();
+    const m = G.moves[G.ply - 1];
+    const next = !v && P.main[G.ply];
+    const what = !m ? "<p>Posizione iniziale.</p>" : v && G.ply > varBase() ? `<p>Variante: <b>${plyNum(G.ply)}${fig(m.san)}</b></p>` : m.by === "me" ? `<p><b>${plyNum(G.ply)}${fig(m.san)}</b>, tua. ${m.before ? `<b class="t-${sevClass(m)}">${verdict(m)}.</b> ${evalLine(m)}` : ""}</p>` : m.by === "opp" ? `<p><b>${plyNum(G.ply)}${fig(m.san)}</b>, avversario. ${next?.gain >= 0.5 ? `<b>Ti concede ${plain(next.gain)}.</b> ` : ""}<span class="dim">${esc(m.src)}.</span></p>` : `<p><b>${plyNum(G.ply)}${fig(m.san)}</b>, prima della sfida.</p>`;
+    return `<div class="pbox brw"><div class="rvtop"><button class="link" data-act="closeReview">\u2190 Risultato</button>${v ? '<button class="link" data-act="backLine">Torna alla partita</button>' : m?.by === "me" && m.before ? `<button class="link" data-review="${G.ply}">Vedi le alternative</button>` : ""}</div>${what}</div>`;
+  }
   function openReview(ply) {
     backToGame(ply - 1);
     P.review = ply;
@@ -6892,6 +6922,7 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
   function closeReview() {
     backToGame(P.main.length);
     P.review = null;
+    P.browse = false;
     update();
     $("scroll").scrollTop = 0;
   }
@@ -7093,7 +7124,7 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
     return S.prEval !== "never";
   }
   function renderEval() {
-    const on = evalVisible() && !engine.failed;
+    const on = evalVisible() && (!engine.failed || !!live?.cloud);
     $("bar").hidden = !on;
     let s = live?.lines[0];
     if (mode === "practice" && live?.fen !== curFen() && !live?.prev) s = null;
@@ -7250,6 +7281,10 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
       el.innerHTML = reviewHtml();
       return;
     }
+    if (p.browse) {
+      el.innerHTML = browseHtml();
+      return;
+    }
     const mine = p.main.map((m, i) => ({ ...m, ply: i + 1 })).filter((m) => m.by === "me");
     const bad = mine.filter((m) => m.sev >= 2);
     const rated = mine.filter((m) => m.loss != null);
@@ -7313,6 +7348,10 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
   function go(ply) {
     if (mode === "practice") return;
     stopPlay();
+    if (mode === "report" && !inVar()) {
+      P.review = null;
+      browse();
+    }
     G.ply = Math.max(0, Math.min(G.moves.length, ply));
     update();
   }
@@ -7460,6 +7499,10 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
     },
     again: () => retryFrom(P.from),
     closeReview,
+    backLine() {
+      backToGame(varBase());
+      update();
+    },
     backReview() {
       backToGame(P.review - 1);
       update();

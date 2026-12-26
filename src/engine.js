@@ -46,7 +46,19 @@ export class Engine {
     }
   }
 
+  // Un telefono puo' sospendere il motore: se non risponde piu', si riparte da capo
+  restart(j) {
+    if (this.job !== j) return;
+    this.w.terminate();
+    this.job = null;
+    this.ready = false;
+    if (j.cancelled || j.again) j.resolve(null);
+    else this.queue.unshift({ ...j, lines: [], again: true });
+    this.start();
+  }
+
   fail() {
+    clearTimeout(this.dog);
     this.failed = true;
     for (const j of [this.job, ...this.queue]) j?.resolve(null);
     this.job = null;
@@ -68,6 +80,7 @@ export class Engine {
     } else if (l.startsWith('bestmove') && this.job) {
       const j = this.job;
       this.job = null;
+      clearTimeout(this.dog);
       const lines = j.lines.filter(Boolean);
       j.resolve(j.cancelled || !lines.length ? null : { lines, depth: lines[0].depth });
       this.next();
@@ -101,6 +114,8 @@ export class Engine {
   next() {
     if (!this.ready || this.job || !this.queue.length) return;
     const j = (this.job = this.queue.shift());
+    clearTimeout(this.dog);
+    this.dog = setTimeout(() => this.restart(j), (j.movetime || 1000) + 6000);
     this.send('setoption name MultiPV value ' + (j.multipv || 1));
     this.send('position fen ' + j.fen);
     this.send(

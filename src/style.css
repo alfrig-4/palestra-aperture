@@ -143,6 +143,7 @@ input,textarea,select{width:100%;min-height:36px;padding:5px 9px;border:1px soli
 .chips .l0{border-bottom-color:var(--ok)}.chips .l1{border-bottom-color:var(--l1)}.chips .l2{border-bottom-color:var(--l2)}.chips .l3{border-bottom-color:var(--l3)}
 .rvtop{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.rvtop .btn{min-width:40px;font-size:18px;padding:0}.rvtop .link{min-height:36px;font-size:14px}
 .review .turn{margin-bottom:2px!important}
+.brw .rvtop{margin-bottom:2px}.brw .link{min-height:30px}
 .back{width:100%;margin-top:8px}
 .key{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:7px}.key.blue{background:#003088}.key.green{background:#15781b}
 @media(prefers-color-scheme:dark){.key.blue{background:#4a78d0}.key.green{background:#4ca552}}
@@ -189,7 +190,9 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
   main{display:flex;flex-direction:column;align-items:stretch;padding:0 0 16px;gap:0}
   .bwrap{width:min(100vw,calc(100svh - 230px));width:round(down,min(100vw,100svh - 230px),8px);margin:0 auto;order:1}
   cg-board{border-radius:0}
-  .rv .bwrap{position:sticky;top:0;z-index:5;width:min(100vw,50svh);width:round(down,min(100vw,50svh),8px);box-shadow:0 0 0 100vw var(--bg);clip-path:inset(0 -100vw)}
+  [data-mode=report]{--rb:min(100vw,50svh);--rb:round(down,min(100vw,50svh),8px)}
+  [data-mode=report] .bwrap{position:sticky;top:0;z-index:5;width:var(--rb);box-shadow:0 0 0 100vw var(--bg);clip-path:inset(0 -100vw)}
+  [data-mode=report] .ctl{position:sticky;top:var(--rb);z-index:4}
   #bar{order:0;height:14px;margin:0;border-radius:0}
   #barfill{inset:0 auto 0 0;height:100%!important;width:var(--w,50%);transition:width .4s}
   #bar::after{inset:0 auto 0 50%;width:2px;height:100%}
@@ -204,7 +207,7 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
   #moves p{padding:8px 6px;white-space:normal}
   .ctl{order:1;border-bottom:1px solid var(--line)}.ctl>button{height:48px}
   #prac{order:2}#lines{order:3}#explorer{order:4}
-  #lines .ln:nth-child(n+4){display:none}
+  body:not([data-mode=report]) #lines .ln:nth-child(n+4){display:none}
   td{padding-block:6px}#tabs button{height:42px}
   #left{order:3;display:flex;padding:12px 10px 0}#under{order:4;padding:14px 12px 0}
   .seg button{min-height:38px;padding:0 11px}.step button{width:46px;height:42px}.step input{height:42px;width:58px!important}
