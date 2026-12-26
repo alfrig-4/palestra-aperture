@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Palestra aperture</title>
+<meta name="description" content="Allenati sulle aperture di scacchi partendo da una posizione scelta da te.">
+<meta name="apple-mobile-web-app-title" content="Aperture">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0c4a50">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<style>/*CSS*/</style>
+</head>
+<body>
+<header class="top"><h1>Palestra aperture</h1><nav><button id="acc" data-act="account">Collega Lichess</button><button data-act="settings">Impostazioni</button></nav></header>
+<main>
+  <div class="left">
+    <p class="title"><span id="eco" hidden></span><strong id="opname"></strong></p>
+    <div id="stage">
+      <div id="bar" role="img"><span id="barfill"></span><b id="barnum"></b></div>
+      <div class="bwrap"><div id="board"></div></div>
+      <div id="nota"><div id="lines"></div><div id="moves"></div></div>
+    </div>
+    <div class="ctl">
+      <button id="b0" data-act="first" aria-label="Prima mossa">&#x23EE;&#xFE0E;</button><button id="b1" data-act="prev" aria-label="Indietro">&#x25C0;&#xFE0E;</button><button id="b2" data-act="next" aria-label="Avanti">&#x25B6;&#xFE0E;</button><button id="b3" data-act="last" aria-label="Ultima mossa">&#x23ED;&#xFE0E;</button><button data-act="flip">Gira</button>
+      <button id="quick" class="btn" data-act="start">Sfida</button>
+    </div>
+    <div id="stats"><section id="st-lichess"></section><section id="st-masters"></section></div>
+  </div>
+  <aside id="side"></aside>
+</main>
+<footer><p>Dati e valutazioni cloud: <a href="https://lichess.org" target="_blank" rel="noopener">Lichess</a>. Motore: <a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener">Stockfish.js</a> 19 (GPL-3.0). Scacchiera: <a href="https://github.com/lichess-org/chessground" target="_blank" rel="noopener">Chessground</a> (GPL-3.0).</p></footer>
+<dialog id="settings"><header><h2>Impostazioni</h2><button data-close aria-label="Chiudi">&times;</button></header><div class="body"></div></dialog>
+<dialog id="account"><header><h2>Account Lichess</h2><button data-close aria-label="Chiudi">&times;</button></header><div class="body"></div></dialog>
+<dialog id="promo" aria-label="Scegli il pezzo"></dialog>
+<div id="toast" role="status"></div>
+<script type="text/plain" id="sf-js">/*SFJS*/</script>
+<script type="text/plain" id="sf-wasm">/*SFWASM*/</script>
+<script>/*JS*/</script>
+</body>
+</html>

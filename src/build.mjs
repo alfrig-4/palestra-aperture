@@ -1,0 +1,12 @@
+import {build} from 'esbuild'; import fs from 'fs';
+const r=await build({entryPoints:['src/app.js'],bundle:true,write:false,format:'iife',target:['es2022','safari16'],charset:'ascii',legalComments:'inline'});
+const cg=f=>fs.readFileSync('node_modules/chessground/assets/chessground.'+f+'.css','utf8');
+const css=[cg('base'),cg('cburnett'),cg('brown').replace(/cg-board\s*\{[^}]*\}/,''),fs.readFileSync('src/style.css','utf8')].join('\n');
+const b=f=>fs.readFileSync(f).toString('base64');
+let h=fs.readFileSync('src/index.html','utf8');
+const put=(k,v)=>{h=h.replace(k,()=>v)};
+put('/*CSS*/',css);put('/*SFJS*/',b('stockfish-19-lite-single.js'));put('/*SFWASM*/',b('stockfish-19-lite-single.wasm'));
+put('/*JS*/',r.outputFiles[0].text.replace(/<\/script/gi,'<\\/script'));
+fs.mkdirSync('dist',{recursive:true});fs.writeFileSync('dist/index.html',h);
+fs.writeFileSync('dist/manifest.webmanifest',JSON.stringify({name:'Palestra aperture',short_name:'Aperture',lang:'it',start_url:'./',scope:'./',display:'standalone',background_color:'#0c4a50',theme_color:'#0c4a50',icons:[{src:'icon.png',sizes:'512x512',type:'image/png',purpose:'any maskable'}]}));
+console.log((h.length/1e6).toFixed(2)+' MB');
