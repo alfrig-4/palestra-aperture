@@ -19,7 +19,7 @@ export const DEFAULTS = {
   // avversario
   source: 'lichess', variety: 'freq',
   // sfida
-  target: 10, perMove: 2, maxSingle: 10, onError: 'go', effort: 1200,
+  target: 10, margin: 0.8, drop: 30, onError: 'go', effort: 1200,
   // cosa mostrare mentre esplori
   exLichess: true, exMasters: true, exPlayer: true, exEval: true, exArrow: false,
   // cosa mostrare durante la sfida: always | after | never

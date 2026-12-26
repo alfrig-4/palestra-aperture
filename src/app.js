@@ -1,6 +1,7 @@
 import { Chess, validateFen } from 'chess.js';
 import { Chessground } from 'chessground';
 import { Engine, winPct, fmtScore } from './engine.js';
+import { CAP, pawns, limitFrom, assess } from './score.js';
 import { auth, canOAuth, explorer, cloudEval, findPlayer, suggestPlayers } from './lichess.js';
 import { store, DEFAULTS, PRESETS, BANDS } from './store.js';
 
@@ -36,8 +37,13 @@ engine.onfail = () => { toast('Il motore non parte su questo browser: la valutaz
 
 const fenAt = (i) => (i === 0 ? G.startFen : G.moves[i - 1].fen);
 const curFen = () => fenAt(G.ply);
-// La soglia totale cresce con il numero di mosse
-const limit = (n) => Math.max(S.maxSingle / 2, Math.round(S.perMove * n * 10) / 10);
+// Nella sfida le valutazioni sono sempre dal lato di chi gioca: + e' meglio per te
+const mySign = () => (P?.color === 'black' ? -1 : 1);
+const own = (x) => (!x ? '' : fmtScore(mySign() === 1 ? x : x.mate != null ? { mate: -x.mate } : { cp: -x.cp || 0 }));
+const num1 = (v) => fmtScore({ cp: Math.round(v * 10) * 10 || 0 });
+const plain = (v) => String(Math.round(v * 10) / 10).replace('.', ',');
+const peakTxt = (v) => (v >= CAP ? `${num1(CAP)} o pi\u00f9` : num1(v));
+const recount = (p) => { p.st = assess(p.log, p.color === 'white' ? 1 : -1, p.margin, p.drop); };
 const saveSettings = () => store.set('settings', S);
 const saveLine = () => mode === 'explore' && store.set('last', { startFen: G.startFen, moves: G.moves.map((m) => m.san), ply: G.ply, orientation, myColor });
 
@@ -136,7 +142,7 @@ function shapes(fen) {
   }
   if (mode === 'report') {
     const nx = G.ply <= varBase() ? P.main[G.ply] : null;
-    if (nx?.by === 'me' && nx.best && (nx.loss >= 1 || P.review === G.ply + 1)) {
+    if (nx?.by === 'me' && nx.best && (nx.loss > 0 || P.review === G.ply + 1)) {
       const out = [arrow(nx.best.uci, 'green')];
       const top = P.review === G.ply + 1 && P.book?.ply === P.review && P.book.rows[0];
       if (top && top.uci !== nx.best.uci) out.push(arrow(top.uci, 'blue'));
@@ -144,7 +150,7 @@ function shapes(fen) {
       return out;
     }
     const m = G.moves[G.ply - 1];
-    if (m?.best && m.loss >= 5) return [arrow(m.uci, 'red')];
+    if (m?.best && m.sev >= 1) return [arrow(m.uci, 'red')];
   }
   if (mode !== 'practice' && S.exArrow && S.exEval && live?.fen === fen) return [arrow(normUci(fen, live.lines[0].pv[0]), 'green')];
   return [];
@@ -271,7 +277,7 @@ function startChallenge() {
   live = null;
   P = {
     color: myColor, from: G.moves.length, fen: curFen(), name: titleText(), target: S.target,
-    maxTotal: limit(S.target), maxSingle: S.maxSingle, count: 0, total: 0, worst: 0, hints: 0, retries: 0,
+    margin: S.margin, drop: S.drop, log: [], st: { breaks: [] }, count: 0, hints: 0, retries: 0,
     busy: false, done: false, judging: 0, notes: [], last: null,
   };
   stats = noStats();
@@ -313,20 +319,24 @@ async function userMove(m) {
   p.count++;
   pushMove(rec);
   p.last = rec;
+  p.log.push(rec);
   render();
   loadStats();
   p.judging++;
   const judged = judge(p, rec, ctx).then(() => { p.judging--; if (P === p) { S.prEval === 'after' && rec.after && (live = { fen: rec.fen, lines: [{ ...rec.after, pv: [] }], depth: 0, prev: true }); render(); } });
 
-  if (S.onError === 'retry') {
+  if (S.onError !== 'go') {
     await judged;
     if (P !== p || p.done) return;
-    if (rec.loss >= 5) {
+    if (rec.broke && S.onError === 'stop') { p.stopped = true; return finish(p); }
+    if (rec.broke) {
+      rec.retried = true;
+      recount(p);
       p.retries++;
       p.count--;
-      G.moves.pop();
+      G.moves = G.moves.slice(0, -1);
       G.ply = G.moves.length;
-      toast(`${rec.san}: perdi ${pct(rec.loss)}. Prova un\u2019altra mossa.`);
+      toast(`${rec.san}: da ${own(rec.before)} a ${own(rec.after)}, sotto il limite di ${num1(rec.limit)}. Prova un\u2019altra mossa.`);
       return userTurn(p);
     }
   }
@@ -350,19 +360,15 @@ async function judge(p, rec, { fen, parent, cloud }) {
   }
   if (!res || !mine) return;
   const best = res.lines[0];
-  let loss = Math.max(0, sign * (winPct(best) - winPct(mine)));
-  if (loss < 1) loss = 0; // sotto l'1% e' rumore del motore
   const score = (l) => (l.mate != null ? { mate: l.mate } : { cp: l.cp });
-  rec.loss = loss;
   rec.before = score(best);
   rec.after = score(mine);
   const b = tryMove(fen, normUci(fen, best.pv[0]));
   rec.best = b && { san: b.san, uci: b.uci, line: pvSan(fen, best.pv, 6).map((x) => x.san) };
   rec.opts = res.lines.slice(0, 3)
-    .filter((l, i) => !i || sign * (winPct(best) - winPct(l)) < 5)
+    .filter((l, i) => !i || pawns(best, sign) - pawns(l, sign) <= 0.4)
     .map((l) => ({ score: score(l), sans: pvSan(fen, l.pv, 8).map((x) => x.san) }));
-  p.total += loss;
-  p.worst = Math.max(p.worst, loss);
+  recount(p);
 }
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -445,14 +451,12 @@ async function finish(p) {
   if (P !== p) return;
   engine.cancel('practice');
   const mine = G.moves.filter((m) => m.by === 'me');
+  recount(p);
   p.unrated = mine.some((m) => m.loss == null);
-  p.complete = p.count >= p.target || over();
-  p.passed = p.complete && !p.unrated && p.total <= p.maxTotal && p.worst < p.maxSingle;
-  p.gift = 0;
-  const sign = p.color === 'white' ? 1 : -1;
-  mine.forEach((m, i) => { const n = mine[i + 1]; if (m.after && n?.before) p.gift += Math.max(0, sign * (winPct(n.before) - winPct(m.after))); });
+  p.complete = p.stopped || p.count >= p.target || over();
+  p.passed = p.complete && !p.unrated && !p.st.breaks.length;
   if (p.complete && !p.unrated) {
-    results.push({ k: posKey(p.fen), color: p.color, t: Date.now(), ok: p.passed, total: Math.round(p.total * 10) / 10, n: p.count });
+    results.push({ k: posKey(p.fen), color: p.color, t: Date.now(), ok: p.passed, n: p.count });
     results = results.slice(-500);
     store.set('results', results);
   }
@@ -582,17 +586,17 @@ function reviewHtml() {
     : b.rows.map((r, i) => lineHtml('b' + i, r.sans, `<b class="big">${fig(r.san)}</b><span class="dim">${pct((100 * r.n) / b.total)} delle partite (${compact(r.n)})${r.uci === m.uci ? ', la tua' : ''}</span>`, barHtml(r))).join('');
   return `<div class="pbox review">
     <div class="rvtop"><button class="link" data-act="closeReview">\u2190 Risultato</button><span><button class="btn ghost" data-review="${mine[at - 1] || ''}" ${at > 0 ? '' : 'disabled'} aria-label="Tua mossa precedente">\u2039</button> <button class="btn ghost" data-review="${mine[at + 1] || ''}" ${at < mine.length - 1 ? '' : 'disabled'} aria-label="Tua mossa successiva">\u203a</button></span></div>
-    <h2 class="turn">Hai giocato ${plyNum(p.review)}${fig(m.san)}${m.loss == null ? '' : m.loss ? `, <span class="t-${lossClass(m.loss)}">perdi ${pct(m.loss)}</span>` : ', <span class="t-l0">ottima</span>'}</h2>
-    ${m.before ? `<p class="hint">Valutazione ${fmtScore(m.before)} \u2192 ${fmtScore(m.after)}. Tocca una mossa per vederla sulla scacchiera.</p>` : ''}
+    <h2 class="turn">Hai giocato ${plyNum(p.review)}${fig(m.san)}${m.loss == null ? '' : m.loss ? `, <span class="t-${sevClass(m)}">${verdict(m).toLowerCase()}</span>` : ', <span class="t-l0">ottima</span>'}</h2>
+    ${m.before ? `<p>${evalLine(m)}</p><p class="hint">${p.color === 'black' ? 'Valutazioni dal tuo lato: + \u00e8 meglio per te. ' : ''}Tocca una mossa per vederla sulla scacchiera.</p>` : ''}
     ${inVar() ? '<button class="btn back" data-act="backReview">Torna alla posizione della sfida</button>' : ''}
   </div>
   <div class="pbox"><h2><i class="key blue"></i>${b?.db === 'lichess' ? `Mosse dei giocatori ${esc(bandLabel())}` : 'Mosse dei maestri'}</h2>${b?.db === 'lichess' ? '<p class="hint">Nessun maestro \u00e8 arrivato a questa posizione.</p>' : ''}${book}</div>
-  ${m.opts?.length ? `<div class="pbox"><h2><i class="key green"></i>Linee del motore</h2>${m.opts.map((o, i) => lineHtml('e' + i, o.sans, `<b class="big">${fig(o.sans[0])}</b><span class="dim">${fmtScore(o.score)}${o.sans[0] === m.san ? ', la tua' : ''}</span>`)).join('')}</div>` : ''}
+  ${m.opts?.length ? `<div class="pbox"><h2><i class="key green"></i>Linee del motore</h2>${m.opts.map((o, i) => lineHtml('e' + i, o.sans, `<b class="big">${fig(o.sans[0])}</b><span class="dim">${own(o.score)}${o.sans[0] === m.san ? ', la tua' : ''}</span>`)).join('')}</div>` : ''}
   <div class="pbox btns"><button class="btn" data-retry="${p.review - 1}">Riprova da qui</button></div>`;
 }
 
 // Le tue mosse come pulsanti colorati
-const chips = (mine) => `<div class="chips">${mine.map((m) => `<button data-review="${m.ply}" class="${lossClass(m.loss)} ${P.review === m.ply ? 'on' : ''}"><span>${plyNum(m.ply)}${fig(m.san)}</span><small>${m.loss == null ? '\u2013' : m.loss ? '\u2212' + pct(m.loss) : 'ok'}</small></button>`).join('')}</div>`;
+const chips = (mine) => `<div class="chips">${mine.map((m) => `<button data-review="${m.ply}" class="${sevClass(m)} ${P.review === m.ply ? 'on' : ''}"><span>${plyNum(m.ply)}${fig(m.san)}</span><small>${m.loss == null ? '\u2013' : m.loss ? '\u2212' + plain(m.loss) : 'ok'}</small></button>`).join('')}</div>`;
 
 function leaveReport(ply = G.ply) {
   stopPlay();
@@ -737,15 +741,20 @@ function renderEval() {
     + live.lines.map((l) => `<div class="ln"><b>${fmtScore(l)}</b><span>${pvSan(fen, l.pv, 8).map((m, i) => `<button data-pv="${i}">${fig(m.san)}</button>`).join(' ')}</span></div>`).join('');
 }
 
-const lossClass = (l) => (l == null ? '' : l >= 15 ? 'l3' : l >= 10 ? 'l2' : l >= 5 ? 'l1' : 'l0');
-const lossMark = (l) => (l >= 15 ? '??' : l >= 10 ? '?' : l >= 5 ? '?!' : '');
+const sevClass = (m) => (m.sev == null ? '' : 'l' + m.sev);
+const sevMark = (m) => ['', '?!', '?', '??'][m.sev || 0];
+const verdict = (m) => (m.missed ? 'Occasione mancata' : m.sev === 3 ? 'Errore grave' : m.sev === 2 ? 'Errore' : m.sev === 1 ? 'Imprecisione' : m.loss > 0 ? 'Buona' : 'Ottima');
+// "Potevi restare a +3,5, sei a +0,8"
+const evalLine = (m) => (m.loss
+  ? `Potevi restare a <b class="num2">${own(m.before)}</b>, sei sceso a <b class="num2">${own(m.after)}</b>.${m.broke ? ` Il limite era <b class="num2">${num1(m.limit)}</b>.` : ''}`
+  : `Valutazione <b class="num2">${own(m.after)}</b>.`);
 
 function renderMoves() {
   const first = +G.startFen.split(' ')[5] || 1;
   const show = mode === 'report' || (mode === 'practice' && S.prEval !== 'never');
   const cells = G.moves.map((m, i) => {
-    const cls = [i + 1 === G.ply ? 'on' : '', show ? lossClass(m.loss) : '', P && i >= P.from ? 'live' : '', inVar() && i >= varBase() ? 'var' : ''].join(' ');
-    return `<button class="${cls}" data-ply="${i + 1}" ${mode === 'practice' ? 'disabled' : ''}>${fig(m.san)}${show && m.loss ? lossMark(m.loss) : ''}</button>`;
+    const cls = [i + 1 === G.ply ? 'on' : '', show ? sevClass(m) : '', P && i >= P.from ? 'live' : '', inVar() && i >= varBase() ? 'var' : ''].join(' ');
+    return `<button class="${cls}" data-ply="${i + 1}" ${mode === 'practice' ? 'disabled' : ''}>${fig(m.san)}${show ? sevMark(m) : ''}</button>`;
   });
   if (cells.length && turnOf(G.startFen) === 'black') cells.unshift('<span class="gap">…</span>');
   let h = '';
@@ -765,18 +774,18 @@ const seg = (key, opts, multi) => `<span class="seg" role="group">${opts.map(([v
   return `<button data-set="${key}" data-v='${JSON.stringify(v)}' ${multi ? 'data-multi' : ''} aria-pressed="${on}">${l}</button>`;
 }).join('')}</span>`;
 const bandOpts = BANDS.map((b) => [b, b === 0 ? '<1000' : b === 2500 ? '2500+' : String(b)]);
-const LEVELS = [['Morbida', 3, 15], ['Normale', 2, 10], ['Severa', 1, 5]];
-const levelSeg = () => `<span class="seg" role="group">${LEVELS.map(([l, a, b]) => `<button data-level="${a},${b}" aria-pressed="${S.perMove === a && S.maxSingle === b}">${l}</button>`).join('')}</span>`;
-const NUM = { target: [1, 60, 1], perMove: [0.5, 20, 0.5], maxSingle: [1, 100, 1] };
+const LEVELS = [['Morbida', 1.2, 40], ['Normale', 0.8, 30], ['Severa', 0.5, 20]];
+const levelSeg = () => `<span class="seg" role="group">${LEVELS.map(([l, a, b]) => `<button data-level="${a},${b}" aria-pressed="${S.margin === a && S.drop === b}">${l}</button>`).join('')}</span>`;
+const NUM = { target: [1, 60, 1], margin: [0.2, 3, 0.1], drop: [5, 100, 5] };
+const ruleText = () => `Se parti alla pari non puoi scendere sotto <b>${num1(limitFrom(0, S.margin, S.drop))}</b>. Se arrivi a +4,0 non puoi scendere sotto <b>${num1(limitFrom(4, S.margin, S.drop))}</b>.`;
 const stepper = (key, label) => { const [a, b, st] = NUM[key]; return `<span class="step"><button data-step="${key},${-st}" aria-label="Diminuisci">−</button><input type="number" inputmode="decimal" data-num="${key}" min="${a}" max="${b}" step="${st}" value="${S[key]}" aria-label="${label}"><button data-step="${key},${st}" aria-label="Aumenta">+</button></span>`; };
 const sources = () => [['lichess', 'Mosse Lichess'], ['masters', 'Mosse dei maestri'], ...(S.player ? [['player', S.player]] : []), ['engine', 'Stockfish']];
 const pick = (key, opts, label) => `<select data-sel="${key}" aria-label="${esc(label)}">${opts.map(([v, l]) => `<option value="${v}" ${S[key] === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
-const fmtPct = (n) => String(n).replace('.', ',') + '%';
 const plyNum = (ply) => { const k = ply - 1 + (turnOf(G.startFen) === 'white' ? 0 : 1); return (+G.startFen.split(' ')[5] || 1) + Math.floor(k / 2) + (k % 2 ? '...' : '.'); };
 let favDraft = false; // l'utente ha scritto un nome suo nel campo Salva
 
 function dots(list) {
-  return list.slice(-8).map((r) => `<i class="dot ${r.ok ? 'ok' : 'ko'}" title="${new Date(r.t).toLocaleDateString('it-IT')}: ${r.ok ? 'superata' : 'non superata'}, perdita ${pct(r.total)}"></i>`).join('');
+  return list.slice(-8).map((r) => `<i class="dot ${r.ok ? 'ok' : 'ko'}" title="${new Date(r.t).toLocaleDateString('it-IT')}: ${r.ok ? 'superata' : 'non superata'}"></i>`).join('');
 }
 
 function renderSide() {
@@ -798,7 +807,7 @@ function renderLeft() {
       <div class="row"><label>Mosse</label>${stepper('target', 'Numero di mosse')}</div>
       <div class="row wrap"><label>Avversario</label>${pick('source', sources(), 'Avversario')}${S.source === 'lichess' ? seg('ratings', bandOpts, true) : ''}</div>
       <div class="row wrap"><label>Soglia</label>${levelSeg()}</div>
-      <p class="hint">Superi la sfida se in tutto perdi al massimo ${fmtPct(limit(S.target))} di probabilità di vittoria, senza mai perderne ${fmtPct(S.maxSingle)} in una mossa.</p>
+      <p class="hint">${ruleText()}</p>
       <button class="btn big" data-act="start">Inizia la sfida</button>
       ${rs.length ? `<p class="hint">${dots(rs)} ${rs.filter((r) => r.ok).length} superate su ${rs.length}</p>` : ''}
     </section>
@@ -821,7 +830,7 @@ function renderLeft() {
     </section>`;
   } else {
     const mine = P.main.map((m, i) => ({ ...m, ply: i + 1 })).filter((m) => m.by === 'me');
-    el.innerHTML = `<section class="card minecard"><h2>Le tue mosse</h2><ol class="rep">${mine.map((m) => `<li><button data-review="${m.ply}" class="${m.ply === P.review ? 'on' : ''}"><span class="n">${plyNum(m.ply)}</span><b>${fig(m.san)}</b><span class="dim">${m.best && m.best.uci !== m.uci && m.loss ? 'meglio ' + fig(m.best.san) : ''}</span><span class="r t-${lossClass(m.loss)}">${m.loss == null ? '–' : m.loss ? '−' + pct(m.loss) : '0%'}</span></button></li>`).join('')}</ol>
+    el.innerHTML = `<section class="card minecard"><h2>Le tue mosse</h2><ol class="rep">${mine.map((m) => `<li><button data-review="${m.ply}" class="${m.ply === P.review ? 'on' : ''}"><span class="n">${plyNum(m.ply)}</span><b>${fig(m.san)}</b><span class="dim">${m.best && m.best.uci !== m.uci && m.loss ? 'meglio ' + fig(m.best.san) : ''}</span><span class="r t-${sevClass(m)}">${m.loss == null ? '–' : m.loss ? '\u2212' + plain(m.loss) : 'ok'}</span></button></li>`).join('')}</ol>
     <p class="hint"><a href="https://lichess.org/analysis/standard/${encodeURI(curFen()).replace(/%20/g, '_')}?color=${P.color}" target="_blank" rel="noopener">Apri questa posizione su Lichess</a></p></section>`;
   }
   if (focus) el.querySelector(`[data-num="${focus}"]`)?.focus();
@@ -834,14 +843,18 @@ function renderPrac() {
   const p = P;
   const l = p.last;
   const showEval = S.prEval !== 'never';
-  const used = Math.min(100, (100 * p.total) / p.maxTotal);
+  const st = p.st;
+  const a = st.last?.retried ? st.last.b : st.last?.a;
+  const left = st.last ? Math.max(0, Math.min(100, (100 * (a - st.limit)) / Math.max(0.1, st.peak - st.limit))) : 100;
   const mine = G.moves.filter((x) => x.by === 'me');
   el.innerHTML = `
     <div class="pbox">
       <h2 class="turn">${p.done ? 'Calcolo il risultato…' : myTurn() ? 'Tocca a te' : 'Risponde l’avversario…'}</h2>
-      <div class="steps" style="--n:${p.target}">${Array.from({ length: p.target }, (_, i) => `<i class="${mine[i] ? 'did ' + (showEval ? lossClass(mine[i].loss) : '') : ''}"></i>`).join('')}</div>
-      <p class="meta"><span>Mossa ${Math.min(p.count + (myTurn() ? 1 : 0), p.target)} di ${p.target}</span>${showEval ? `<span>Perdita ${pct(p.total)} su ${fmtPct(p.maxTotal)}${p.judging ? '…' : ''}</span>` : ''}</p>
-      ${showEval ? `<div class="budget"><span style="width:${used}%" class="${p.total > p.maxTotal ? 'out' : ''}"></span></div>` : ''}
+      <div class="steps" style="--n:${p.target}">${Array.from({ length: p.target }, (_, i) => `<i class="${mine[i] ? 'did ' + (showEval ? sevClass(mine[i]) : '') : ''}"></i>`).join('')}</div>
+      <p class="meta"><span>Mossa ${Math.min(p.count + (myTurn() ? 1 : 0), p.target)} di ${p.target}</span></p>
+      ${showEval ? `<div class="budget"><span style="width:${left}%" class="${left < 25 ? 'out' : ''}"></span></div>
+      <p class="meta">${st.last ? `<span>Sei a <b>${num1(a)}</b></span><span>Non scendere sotto <b>${num1(st.limit)}</b></span>` : `<span>Margine: ${plain(p.margin)}, oppure il ${plain(p.drop)}% se il vantaggio \u00e8 grande</span>`}${p.judging ? '<span>\u2026</span>' : ''}</p>
+      ${st.breaks.length ? `<p class="t-l3">Limite superato con ${st.breaks.map((m) => fig(m.san)).join(', ')}${S.onError === 'go' ? '. Si riparte da qui' : ''}.</p>` : ''}` : ''}
     </div>
     ${l ? `<div class="pbox"><h2>La tua ultima mossa: ${fig(l.san)}</h2>${feedback(l)}${oppNote()}</div>` : oppNote() && `<div class="pbox">${oppNote()}</div>`}
     <div class="pbox btns"><button class="btn ghost" data-act="hint" ${myTurn() ? '' : 'disabled'}>${hint === 1 ? 'Mostra la mossa' : 'Suggerimento'}</button><button class="btn ghost" data-act="quit">Interrompi</button></div>`;
@@ -855,30 +868,30 @@ function oppNote() {
 function feedback(m) {
   if (S.prEval === 'never' && mode === 'practice') return '<p class="hint">Valutazione nascosta fino alla fine.</p>';
   if (m.loss === undefined) return '<p class="hint">Sto valutando\u2026</p>';
-  const v = m.loss >= 15 ? 'Errore grave' : m.loss >= 10 ? 'Errore' : m.loss >= 5 ? 'Imprecisione' : m.loss > 0 ? 'Buona' : 'Ottima';
   const showBest = m.best && m.best.uci !== m.uci && (mode !== 'practice' || S.prArrow !== 'never');
-  return `<p><b class="t-${lossClass(m.loss)}">${v}</b>${m.loss ? `, perdi ${pct(m.loss)}` : ''}. <span class="num2">${fmtScore(m.before)} \u2192 ${fmtScore(m.after)}</span></p>${showBest ? `<p class="hint">Il motore preferisce ${m.best.line.slice(0, 5).map(fig).join(' ')}</p>` : ''}`;
+  return `<p><b class="t-${sevClass(m)}">${verdict(m)}.</b> ${evalLine(m)}</p>${m.missed ? `<p class="hint">L\u2019avversario aveva sbagliato e ti aveva concesso ${plain(m.gain)}.</p>` : ''}${showBest ? `<p class="hint">Il motore preferisce ${m.best.line.slice(0, 5).map(fig).join(' ')}</p>` : ''}`;
 }
 
 function renderReport(el) {
   const p = P;
   if (p.review) { el.innerHTML = reviewHtml(); return; }
   const mine = p.main.map((m, i) => ({ ...m, ply: i + 1 })).filter((m) => m.by === 'me');
-  const bad = mine.filter((m) => m.loss >= 5);
+  const bad = mine.filter((m) => m.sev >= 2);
   const rated = mine.filter((m) => m.loss != null);
   const first = rated[0]?.before;
   const last = rated[rated.length - 1]?.after;
-  const worst = rated.reduce((a, m) => (m.loss > (a?.loss || 0) ? m : a), null);
+  const broke = p.st.breaks[0];
+  const worst = mine.find((m) => m.broke) || rated.reduce((a, m) => (m.loss > (a?.loss || 0) ? m : a), null);
   const sel = G.moves[G.ply - 1];
   const why = p.passed ? '' : !p.complete ? 'Sfida interrotta.' : p.unrated ? 'Alcune mosse non sono state valutate.'
-    : p.worst >= p.maxSingle ? `Una mossa ti \u00e8 costata ${pct(p.worst)}, il limite era ${p.maxSingle}%.` : `Hai perso ${pct(p.total)} in tutto, il limite era ${fmtPct(p.maxTotal)}.`;
+    : `Con ${fig(broke.san)} sei sceso da ${own(broke.before)} a ${own(broke.after)}: il limite era ${num1(broke.limit)}.${broke.missed ? ' Era un\u2019occasione da sfruttare.' : ''}${p.st.breaks.length > 1 ? ` \u00c8 successo ${p.st.breaks.length} volte.` : ''}`;
   el.innerHTML = `
   <div class="pbox verdict ${p.passed ? 'ok' : 'ko'}">
     <h2>${p.passed ? 'Sfida superata' : 'Sfida non superata'}</h2>
     ${why ? `<p>${why}</p>` : ''}
-    <dl><div><dt>Perdita totale</dt><dd>${pct(p.total)}</dd></div><div><dt>Valutazione (+ Bianco)</dt><dd>${fmtScore(first) || '\u2013'} \u2192 ${fmtScore(last) || '\u2013'}</dd></div><div><dt>Concesso dall\u2019avversario</dt><dd>${pct(p.gift)}</dd></div></dl>
+    <dl><div><dt>Valutazione${p.color === 'black' ? ' dal tuo lato' : ''}</dt><dd>${own(first) || '\u2013'} \u2192 ${own(last) || '\u2013'}</dd></div>${rated.length ? `<div><dt>Punto migliore raggiunto</dt><dd>${peakTxt(Math.max(...rated.map((m) => m.b)))}</dd></div>` : ''}</dl>
     ${p.hints || p.retries ? `<p class="hint">${[p.hints && `Suggerimenti usati: ${p.hints}`, p.retries && `mosse ripetute: ${p.retries}`].filter(Boolean).join(', ')}.</p>` : ''}
-    ${trend(rated, p.color)}
+    ${trend(rated)}
     <p class="hint">Tocca una tua mossa per vedere le alternative:</p>${chips(mine)}
     <div class="btns">${bad.length ? `<button class="btn" data-review="${bad[0].ply}">${bad.length === 1 ? 'Rivedi l\u2019errore' : `Rivedi i ${bad.length} errori`}</button>` : ''}<button class="btn ${bad.length ? 'ghost' : ''}" data-act="again">Rigioca</button>${worst ? `<button class="btn ghost" data-retry="${worst.ply - 1}">Riprova da ${plyNum(worst.ply)}${fig(worst.san)}</button>` : ''}<button class="btn ghost" data-act="leave">Esplora da qui</button></div>
     ${inVar() ? '<button class="btn back" data-act="closeReview">Torna alla sfida</button>' : ''}
@@ -888,17 +901,17 @@ function renderReport(el) {
 const oppSel = (m) => `<div class="pbox"><h2>${fig(m.san)}</h2><p class="hint">${esc(m.src)}.</p></div>`;
 
 // Andamento della valutazione dal tuo punto di vista
-function trend(rated, color) {
+function trend(rated) {
   if (rated.length < 2) return '';
-  const pts = [];
-  rated.forEach((m) => { pts.push(winPct(m.before), winPct(m.after)); });
-  const v = pts.map((x) => (color === 'white' ? x : 100 - x));
-  const lo = Math.min(45, ...v) - 3;
-  const hi = Math.max(55, ...v) + 3;
-  const W = 300, H = 84;
-  const x = (i) => (i / (v.length - 1)) * W;
-  const y = (q) => H - ((q - lo) / (hi - lo)) * H;
-  return `<figure class="trend"><svg viewBox="0 -4 ${W} ${H + 8}" role="img" aria-label="Probabilit\u00e0 di vittoria da ${pct(v[0])} a ${pct(v[v.length - 1])}"><line x1="0" x2="${W}" y1="${y(50)}" y2="${y(50)}"/><polyline points="${v.map((q, i) => x(i).toFixed(1) + ',' + y(q).toFixed(1)).join(' ')}"/>${rated.map((m, i) => (m.loss >= 5 ? `<circle cx="${x(i * 2 + 1)}" cy="${y(v[i * 2 + 1])}" r="4"/>` : '')).join('')}</svg><figcaption>Le tue probabilit\u00e0 di vittoria: ${pct(v[0])} all\u2019inizio, ${pct(v[v.length - 1])} alla fine. Linea grigia: parit\u00e0.</figcaption></figure>`;
+  const v = rated.flatMap((m) => [m.b, m.a]);
+  const lim = rated.flatMap((m) => [m.limit, m.limit]);
+  const lo = Math.min(-1, ...v, ...lim) - 0.2;
+  const hi = Math.max(1, ...v) + 0.2;
+  const W = 300, H = 92;
+  const x = (i) => ((i / (v.length - 1)) * W).toFixed(1);
+  const y = (q) => (H - ((q - lo) / (hi - lo)) * H).toFixed(1);
+  const pts = (q) => q.map((e, i) => x(i) + ',' + y(e)).join(' ');
+  return `<figure class="trend"><svg viewBox="0 -5 ${W} ${H + 10}" role="img" aria-label="Valutazione da ${num1(v[0])} a ${num1(v[v.length - 1])}"><line x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}"/><polyline class="lim" points="${pts(lim)}"/><polyline points="${pts(v)}"/>${rated.map((m, i) => (m.broke ? `<circle cx="${x(i * 2 + 1)}" cy="${y(m.a)}" r="4.5"/>` : '')).join('')}</svg><figcaption><i class="k1"></i>valutazione <i class="k2"></i>limite <i class="k3"></i>parit\u00e0</figcaption></figure>`;
 }
 
 function renderAccount() {
@@ -958,9 +971,9 @@ function renderSettings() {
   <h3>Regole della sfida</h3>
   ${r('Mosse da giocare', stepper('target', 'Mosse da giocare'), 'Da 1 a 60.')}
   ${r('Soglia', levelSeg())}
-  ${r('Perdita media per mossa, %', stepper('perMove', 'Perdita media per mossa'), `Con ${S.target} mosse il limite totale è ${fmtPct(limit(S.target))}.`)}
-  ${r('Limite per una singola mossa, %', stepper('maxSingle', 'Limite per una singola mossa'))}
-  ${r('Se perdi 5% o pi\u00f9 in una mossa', seg('onError', [['go', 'Si continua'], ['retry', 'Riprovi subito']]), 'La perdita conta comunque.')}
+  ${r('Margine fisso, in pedoni', stepper('margin', 'Margine fisso'), 'Quanto puoi scendere sotto il punto migliore che hai raggiunto.')}
+  ${r('Se il vantaggio \u00e8 grande, quanto puoi perderne, %', stepper('drop', 'Percentuale di vantaggio'), ruleText() + ' Vale il pi\u00f9 largo dei due margini, e oltre +6 le differenze non contano. Se \u00e8 il motore a cambiare idea, senza una tua colpa, il limite si sposta con lui.')}
+  ${r('Se superi il limite', seg('onError', [['go', 'Si continua'], ['stop', 'Finisce subito'], ['retry', 'Riprovi la mossa']]), 'La sfida risulta comunque non superata.')}
   ${r('Analisi del motore', seg('effort', [[600, 'Rapida'], [1200, 'Normale'], [3000, 'Profonda']]))}
   <h3>Aspetto</h3>
   ${r('Tema', seg('theme', [['auto', 'Come il dispositivo'], ['chiaro', 'Chiaro'], ['scuro', 'Scuro']]))}
@@ -1003,8 +1016,9 @@ function changed(key) {
   if ($('settings').open) renderSettings();
   if (mode === 'practice' && P && !P.done) {
     P.target = Math.max(S.target, P.count + 1);
-    P.maxTotal = limit(P.target);
-    P.maxSingle = S.maxSingle;
+    P.margin = S.margin;
+    P.drop = S.drop;
+    recount(P);
   }
   if (mode === 'practice') { renderStats(); renderSide(); renderMoves(); renderEval(); renderBoard(); loadStats(); return; }
   render();
@@ -1082,7 +1096,7 @@ document.addEventListener('click', (e) => {
       if (d.set === 'ratings') { S.ratings.sort((a, b) => a - b); S.ratingsAuto = false; }
     } else S[d.set] = v;
     changed(d.set);
-  } else if (d.level) { [S.perMove, S.maxSingle] = d.level.split(',').map(Number); changed('level'); }
+  } else if (d.level) { [S.margin, S.drop] = d.level.split(',').map(Number); changed('level'); }
   else if (d.color) { myColor = orientation = d.color; saveLine(); render(); }
   else if (d.fav) {
     const f = favs.find((x) => x.id === d.fav);
@@ -1094,7 +1108,7 @@ document.addEventListener('click', (e) => {
   } else if (d.delfav) { favs = favs.filter((x) => x.id !== d.delfav); store.set('favs', favs); renderSide(); }
   else if (d.ply) {
     const m = G.moves[d.ply - 1];
-    if (mode === 'report' && m === P.main[d.ply - 1] && m.loss >= 5) openReview(+d.ply);
+    if (mode === 'report' && m === P.main[d.ply - 1] && m.sev >= 1) openReview(+d.ply);
     else go(+d.ply);
   } else if (d.review) openReview(+d.review);
   else if (d.play) showLine(lineOf(d.play), 0, true);

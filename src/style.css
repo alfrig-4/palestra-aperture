@@ -98,7 +98,7 @@ tr.few td{opacity:.55}
 .steps .did{background:var(--dim)}.steps .l0{background:var(--ok)}.steps .l1{background:var(--l1)}.steps .l2{background:var(--l2)}.steps .l3{background:var(--l3)}
 .budget{height:5px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:8px}
 .budget span{display:block;height:100%;background:var(--pri);transition:width .3s}.budget .out{background:var(--l3)}
-.meta{display:flex;justify-content:space-between;gap:10px;font-size:13px;color:var(--dim)}
+.meta b{color:var(--strong)}.meta{display:flex;flex-wrap:wrap;margin-top:4px;justify-content:space-between;gap:10px;font-size:13px;color:var(--dim)}
 
 .row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:7px 0}
 .row label{flex:0 1 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.row.wrap{flex-wrap:wrap}.row.wrap label{white-space:normal}.row .seg,.row .step{flex:none}.row select{flex:0 1 auto;max-width:134px}.row.wrap .seg{flex:0 1 auto}.row .hint{flex-basis:100%;margin:0}
@@ -153,7 +153,8 @@ input,textarea,select{width:100%;min-height:36px;padding:5px 9px;border:1px soli
 .altm{display:flex;flex-wrap:wrap;align-items:center;gap:1px;margin-top:4px}.altm .n{color:var(--dim);font-size:12.5px;margin-left:5px}
 .altm button{padding:3px 6px;border-radius:3px;font-size:14.5px}.altm button:hover{background:var(--sel)}.altm .on{background:var(--sel);font-weight:700;color:var(--strong)}
 dl{margin:8px 0}dl div{display:flex;justify-content:space-between;gap:10px;padding:3px 0}dd{font-weight:700;color:var(--strong);white-space:nowrap}dt{color:var(--dim)}
-.trend{margin:6px 0 10px}.trend svg{width:100%;max-height:96px;display:block}.trend polyline{fill:none;stroke:#d59120;stroke-width:2.2;stroke-linejoin:round}.trend line{stroke:var(--dim);stroke-width:1;opacity:.6}.trend circle{fill:var(--l3)}
+.trend{margin:6px 0 10px}.trend svg{width:100%;max-height:96px;display:block}.trend polyline{fill:none;stroke:#d59120;stroke-width:2.2;stroke-linejoin:round}.trend .lim{stroke:var(--l3);stroke-width:1.5;stroke-dasharray:4 3}figcaption i{display:inline-block;width:16px;height:0;border-top:2.5px solid #d59120;vertical-align:middle;margin:0 4px 0 10px}figcaption .k1{margin-left:0}figcaption .k2{border-top:2px dashed var(--l3)}figcaption .k3{border-top:1px solid var(--dim)}
+.trend line{stroke:var(--dim);stroke-width:1;opacity:.6}.trend circle{fill:var(--l3)}
 figcaption{font-size:12px;color:var(--dim)}
 .rep{list-style:none;margin:0 -8px}
 .rep button{width:100%;display:grid;grid-template-columns:34px 52px 1fr auto;gap:5px;text-align:left;padding:5px 8px;border-radius:3px;align-items:baseline}
