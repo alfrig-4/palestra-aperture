@@ -531,7 +531,11 @@ cg-board{background-image:conic-gradient(var(--dk) 25%,var(--lt) 0 50%,var(--dk)
   cg-board{border-radius:0}
   [data-mode=report]{--rb:min(100vw,50svh);--rb:round(down,min(100vw,50svh),8px)}
   [data-mode=report] .bwrap{position:sticky;top:0;z-index:5;width:var(--rb);box-shadow:0 0 0 100vw var(--bg);clip-path:inset(0 -100vw)}
-  [data-mode=report] .ctl{position:sticky;top:var(--rb);z-index:4}
+  [data-mode=report] .ctl{position:sticky;top:var(--rb);z-index:4;height:50px}
+  [data-mode=report] #under,[data-mode=report] footer{display:none}
+  [data-mode=report] #lines{position:sticky;top:calc(var(--rb) + 50px);z-index:3;border-top:1px solid var(--line)}
+  [data-mode=report] #lines:has(.ln) .ev{display:none}
+  [data-mode=report] #lines .ln:first-child,[data-mode=report] #lines .ev+.ln{border-top:0}
   #bar{order:0;height:14px;margin:0;border-radius:0}
   #barfill{inset:0 auto 0 0;height:100%!important;width:var(--w,50%);transition:width .4s}
   #bar::after{inset:0 auto 0 50%;width:2px;height:100%}
