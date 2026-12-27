@@ -2,11 +2,13 @@ import { Chess, validateFen } from 'chess.js';
 import { Chessground } from 'chessground';
 import { Engine, winPct, fmtScore } from './engine.js';
 import { CAP, pawns, limitFrom, assess } from './score.js';
-import { auth, canOAuth, explorer, cloudEval, findPlayer, suggestPlayers } from './lichess.js';
+import { auth, canOAuth, explorer, known, cloudEval, findPlayer, suggestPlayers } from './lichess.js';
 import { store, DEFAULTS, PRESETS, BANDS } from './store.js';
 
 const START = new Chess().fen();
 const $ = (id) => document.getElementById(id);
+// el.html = testo: riscrive un riquadro solo se il contenuto e' cambiato davvero
+Object.defineProperty(HTMLElement.prototype, 'html', { set(h) { if (this._h !== h) { this._h = h; this.innerHTML = h; } } });
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const nf = new Intl.NumberFormat('it-IT');
 const compact = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1).replace('.', ',') + ' mln' : n >= 1e4 ? Math.round(n / 1e3) + 'k' : nf.format(n));
@@ -55,7 +57,16 @@ function normUci(fen, uci) {
   return piece?.type === 'k' ? fix : uci;
 }
 
+// Le stesse mosse vengono rilette molte volte: si ricordano
+const moveMemo = new Map();
 function tryMove(fen, mv) {
+  const key = typeof mv === 'string' ? fen + '|' + mv : null;
+  if (key && moveMemo.has(key)) { const r = moveMemo.get(key); return r && { ...r }; }
+  const r = readMove(fen, mv);
+  if (key) { if (moveMemo.size > 6000) moveMemo.clear(); moveMemo.set(key, r); }
+  return r && { ...r };
+}
+function readMove(fen, mv) {
   const c = new Chess(fen);
   try {
     const m = c.move(typeof mv === 'string' && /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(mv)
@@ -104,8 +115,12 @@ const cg = Chessground($('board'), {
   movable: { free: false, showDests: true, events: { after: onDrop } },
 });
 
+const destMemo = new Map();
 function dests(fen) {
+  if (destMemo.has(fen)) return destMemo.get(fen);
+  if (destMemo.size > 400) destMemo.clear();
   const map = new Map();
+  destMemo.set(fen, map);
   for (const m of new Chess(fen).moves({ verbose: true })) {
     if (!map.has(m.from)) map.set(m.from, []);
     map.get(m.from).push(m.to);
@@ -150,8 +165,10 @@ function shapes(fen) {
       if (nx.uci !== nx.best.uci && nx.uci !== top?.uci) out.push(arrow(nx.uci, 'red'));
       return out;
     }
+    // Dopo un tuo errore: in rosso la risposta che ti punisce
     const m = G.moves[G.ply - 1];
-    if (m?.best && m.sev >= 1) return [arrow(m.uci, 'red')];
+    const reply = m?.sev >= 1 && live?.fen === fen && (S.exEval || P.why) && live.lines[0].pv[0];
+    if (reply) return [arrow(normUci(fen, reply), 'red')];
   }
   if (mode !== 'practice' && S.exArrow && S.exEval && live?.fen === fen) return [arrow(normUci(fen, live.lines[0].pv[0]), 'green')];
   return [];
@@ -186,25 +203,55 @@ function askPromotion(color) {
 }
 
 // ---------- analisi mentre esplori ----------
+const evals = new Map(); // fen -> {lines, depth, cloud, done}
+function keepEval(fen, r) {
+  const old = evals.get(fen);
+  if (old && (old.cloud && !r.cloud ? r.depth < old.depth : !r.done && r.depth < old.depth)) return false;
+  if (evals.size > 300) evals.delete(evals.keys().next().value);
+  evals.set(fen, r);
+  return true;
+}
+let evalT;
+let startT;
 function analyzeExplore() {
   engine.cancel('explore');
+  clearTimeout(startT);
+  clearTimeout(evalT);
+  evalT = null;
   const fen = curFen();
   if (mode === 'practice') return;
-  live = live?.fen === fen ? live : null;
-  if (!S.exEval || new Chess(fen).isGameOver()) return;
-  const show = (r) => {
+  const known = evals.get(fen);
+  live = known ? { fen, ...known } : null;
+  if (!wantEval(fen) || new Chess(fen).isGameOver()) return renderEval();
+  renderEval();
+  const draw = () => {
+    evalT = null;
     if (curFen() !== fen || mode === 'practice') return;
-    if (live?.fen === fen && live.cloud && !r.cloud && r.depth < live.depth) return;
-    live = { fen, ...r };
+    const top = live?.lines[0].pv[0];
+    live = { fen, ...evals.get(fen) };
     renderEval();
-    if (S.exArrow) renderBoard();
+    if (live.lines[0].pv[0] !== top) cg.setAutoShapes(shapes(fen));
+    if (mode === 'report' && P.review && P.why && P.main[P.review - 1].fen === fen) renderPrac();
   };
-  engine.analyze(fen, { movetime: S.effort * 4, multipv: 3, tag: 'explore', onInfo: (lines) => lines[0].depth >= 8 && show({ lines: lines.map((l) => ({ ...l })), depth: lines[0].depth }) });
-  cloudEval(fen).then((c) => c && show(c));
+  const show = (r, now) => {
+    if (!keepEval(fen, r)) return;
+    if (now) { clearTimeout(evalT); draw(); } else evalT ??= setTimeout(draw, 250);
+  };
+  if (known?.done) return;
+  // Un attimo di attesa: scorrendo veloce non si avvia un'analisi per ogni mossa
+  startT = setTimeout(() => {
+    let first = true;
+    engine.analyze(fen, {
+      movetime: S.effort * 3, depth: 22, multipv: 3, tag: 'explore',
+      onInfo: (lines) => { if (lines[0].depth >= 8) { show({ lines: lines.map((l) => ({ ...l })), depth: lines[0].depth }, first); first = false; } },
+    }).then((r) => r && show({ ...r, done: true }, true));
+    cloudEval(fen).then((c) => c && show({ ...c, done: true }, true));
+  }, 140);
 }
 
 // ---------- statistiche ----------
 const KEY = { lichess: 'Lichess', masters: 'Masters', player: 'Player' };
+const wantEval = (fen) => S.exEval || (mode === 'report' && P.review && P.why && P.main[P.review - 1].fen === fen);
 const visFor = (db) => {
   if (db === 'player' && !S.player) return 'never';
   if (mode !== 'practice') return S['ex' + KEY[db]] ? 'always' : 'never';
@@ -226,31 +273,44 @@ let statsRun = 0;
 let statsTimer;
 let playerAbort;
 const playerSpeeds = () => (S.playerSpeeds === 'same' ? S.speeds : []);
+function statsJob(db) {
+  const t = statsTarget(db);
+  if (!t || t.wait) return { t };
+  if (db !== 'player') return { t, opt: S };
+  t.color = S.playerColor === 'auto' ? turnOf(t.fen) : S.playerColor;
+  t.player = S.player;
+  return { t, opt: { player: S.player, color: t.color, speeds: playerSpeeds() } };
+}
 function loadStats() {
   clearTimeout(statsTimer);
+  const run = ++statsRun;
+  playerAbort?.abort();
+  const todo = [];
+  for (const db of DBS) {
+    const { t, opt } = statsJob(db);
+    const data = opt && known(db, t.fen, opt);
+    if (!opt) stats[db] = t;
+    else if (data) stats[db] = { ...t, data };
+    else {
+      const old = stats[db];
+      const same = old?.fen === t.fen && old.player === t.player && old.color === t.color;
+      if (!same) stats[db] = old?.data?.moves?.length && old.player === t.player ? { ...old, stale: true } : { ...t, loading: true };
+      todo.push([db, t, opt]);
+    }
+  }
+  renderStats();
   statsTimer = setTimeout(async () => {
-    const run = ++statsRun;
-    playerAbort?.abort();
     playerAbort = new AbortController();
     const { signal } = playerAbort;
-    await Promise.all(DBS.map(async (db) => {
-      const t = statsTarget(db);
-      if (!t || t.wait) { stats[db] = t; return renderStats(); }
-      let opt = S;
-      if (db === 'player') {
-        t.color = S.playerColor === 'auto' ? turnOf(t.fen) : S.playerColor;
-        t.player = S.player;
-        opt = { player: S.player, color: t.color, speeds: playerSpeeds(), signal, onPartial: (data) => { if (run === statsRun) { stats[db] = { ...t, data, partial: true }; renderStats(); } } };
-      }
-      if (stats[db]?.fen !== t.fen || stats[db]?.player !== t.player || stats[db]?.color !== t.color) { stats[db] = { ...t, loading: true }; renderStats(); }
-      const data = await explorer(db, t.fen, opt);
+    await Promise.all(todo.map(async ([db, t, opt]) => {
+      const onPartial = (data) => { if (run === statsRun) { stats[db] = { ...t, data, partial: true }; renderStats(); } };
+      const data = await explorer(db, t.fen, db === 'player' ? { ...opt, signal, onPartial } : opt);
       if (run !== statsRun || data.error === 'abort') return;
       stats[db] = { ...t, data };
       renderStats();
     }));
-    if (run !== statsRun) return;
-    findOpening(run);
-  }, 180);
+    if (run === statsRun) findOpening(run);
+  }, todo.length ? 180 : 0);
 }
 
 // Il nome dell'apertura e' quello dell'ultima posizione con un nome lungo la linea
@@ -308,7 +368,7 @@ function userTurn(p) {
       renderEval();
       if (S.prArrow === 'always') renderBoard();
     },
-  }).then((r) => { if (P === p && p.parentFen === fen) p.parentRes = r; return r; });
+  }).then((r) => { if (r) keepEval(fen, r); if (P === p && p.parentFen === fen) p.parentRes = r; return r; });
   render();
 }
 
@@ -509,18 +569,28 @@ function browseHtml() {
     : m.by === 'me' ? `<p><b>${plyNum(G.ply)}${fig(m.san)}</b>, tua. ${m.before ? `<b class="t-${sevClass(m)}">${verdict(m)}.</b> ${evalLine(m)}` : ''}</p>`
     : m.by === 'opp' ? `<p><b>${plyNum(G.ply)}${fig(m.san)}</b>, avversario. ${next?.gain >= 0.5 ? `<b>Ti concede ${plain(next.gain)}.</b> ` : ''}<span class="dim">${esc(m.src)}.</span></p>`
     : `<p><b>${plyNum(G.ply)}${fig(m.san)}</b>, prima della sfida.</p>`;
-  return `<div class="pbox brw"><div class="rvtop"><button class="link" data-act="closeReview">\u2190 Risultato</button>${v ? '<button class="link" data-act="backLine">Torna alla partita</button>' : m?.by === 'me' && m.before ? `<button class="link" data-review="${G.ply}">Vedi le alternative</button>` : ''}</div>${what}</div>`;
+  return `<div class="pbox brw"><div class="rvtop"><button class="link" data-act="closeReview">\u2190 Risultato</button>${v ? '<button class="link" data-act="backLine">Torna alla partita</button>' : ''}</div>${what}${!v && m?.by === 'me' && m.before ? `<div class="two"><button data-review="${G.ply}">Cosa giocare</button><button data-review="${G.ply}" data-why="1">${m.sev >= 1 ? 'Perch\u00e9 \u00e8 un errore' : 'Come continua'}</button></div>` : ''}</div>`;
 }
 
 // Apre la posizione PRIMA della mossa giocata, con le alternative
-function openReview(ply) {
-  backToGame(ply - 1);
+function openReview(ply, why = false) {
   P.review = ply;
+  P.why = why;
+  backToGame(tabBase());
   if (P.book?.ply !== ply) loadBook(P, ply);
   update();
   $('scroll').scrollTop = 0;
-  if (matchMedia('(max-width:780px)').matches) window.scrollTo({ top: 0, behavior: 'smooth' });
+  bringUp(why ? '.two' : '#prac');
 }
+// Sul telefono porta il riquadro subito sotto la barra delle frecce
+function bringUp(sel) {
+  if (!matchMedia('(max-width:780px)').matches) return;
+  const el = document.querySelector(sel);
+  const under = $('board').parentElement.offsetHeight + 50;
+  if (el) window.scrollTo(0, Math.max(0, el.getBoundingClientRect().top + window.scrollY - under - 6));
+}
+// Le alternative partono da prima della mossa, la spiegazione da dopo
+const tabBase = () => P.review - (P.why ? 0 : 1);
 
 function closeReview() {
   backToGame(P.main.length);
@@ -563,7 +633,7 @@ async function loadBook(p, ply) {
 // Mostra una linea sulla scacchiera, dalla posizione rivista fino alla mossa n
 function showLine(sans, n, auto) {
   stopPlay();
-  const base = P.review - 1;
+  const base = tabBase();
   let f = base ? P.main[base - 1].fen : G.startFen;
   const add = [];
   for (const x of sans) { const m = tryMove(f, x); if (!m) break; add.push(m); f = m.fen; }
@@ -581,10 +651,43 @@ function showLine(sans, n, auto) {
   playT = setTimeout(step, 350);
 }
 
-const lineOf = (key) => (key[0] === 'b' ? P.book.rows[+key.slice(1)].sans : P.main[P.review - 1].opts[+key.slice(1)].sans);
+// Le risposte dell'avversario alla mossa sbagliata, dall'analisi della posizione dopo.
+// Mentre guardi una linea l'elenco resta fermo, anche se il motore approfondisce.
+function replies() {
+  if (inVar() && P.shown?.ply === P.review) return P.shown;
+  const f = P.main[P.review - 1].fen;
+  const r = evals.get(f);
+  P.shown = r && { ...r, ply: P.review, rows: r.lines.map((l) => ({ score: l, sans: pvSan(f, l.pv, 10).map((x) => x.san) })) };
+  return P.shown;
+}
+const VAL = { p: 1, n: 3, b: 3, r: 5, q: 9 };
+const material = (fen, white) => [...fen.split(' ')[0]].reduce((a, c) => { const v = VAL[c.toLowerCase()]; return v ? a + ((c === c.toUpperCase()) === white ? v : -v) : a; }, 0);
+// Materiale a scambi finiti: l'ultimo punto della linea senza catture in corso
+function quietMaterial(fen, sans) {
+  let f = fen;
+  let out = null;
+  sans.forEach((x, i) => {
+    f = f && tryMove(f, x)?.fen;
+    if (f && i >= 1 && !x.includes('x') && sans[i + 1] && !sans[i + 1].includes('x')) out = material(f, P.color === 'white');
+  });
+  return out;
+}
+// Cosa costa l'errore, a parole: la linea che ti punisce contro quella migliore
+function costText(m, r) {
+  if (r.score.mate != null && r.score.mate * mySign() < 0) return `L\u2019avversario d\u00e0 matto in ${Math.abs(r.score.mate)}.`;
+  const before = P.review > 1 ? P.main[P.review - 2].fen : G.startFen;
+  const bad = quietMaterial(m.fen, r.sans);
+  const good = m.opts?.length ? quietMaterial(before, m.opts[0].sans) : null;
+  if (bad == null || good == null) return '';
+  const d = good - bad;
+  const what = { 1: 'un pedone', 2: 'due pedoni', 3: 'un pezzo', 4: 'un pezzo e un pedone', 5: 'una torre', 9: 'la donna' };
+  return d >= 1 ? `Rispetto alla mossa migliore ti costa ${what[d] || `materiale per ${d} punti`}.` : 'In queste mosse non perdi materiale: a peggiorare \u00e8 la posizione.';
+}
+
+const lineOf = (key) => (key[0] === 'b' ? P.book.rows : key[0] === 'r' ? P.shown.rows : P.main[P.review - 1].opts)[+key.slice(1)].sans;
 
 function lineHtml(key, sans, head, extra = '') {
-  const base = P.review - 1;
+  const base = tabBase();
   const here = inVar() ? G.moves.slice(base, G.ply).map((m) => m.san).join(' ') : '';
   const whole = inVar() ? G.moves.slice(base).map((m) => m.san).join(' ') : '';
   const cur = whole === sans.join(' ') ? G.ply - base : 0;
@@ -609,11 +712,27 @@ function reviewHtml() {
     <div class="rvtop"><button class="link" data-act="closeReview">\u2190 Risultato</button><span><button class="btn ghost" data-review="${mine[at - 1] || ''}" ${at > 0 ? '' : 'disabled'} aria-label="Tua mossa precedente">\u2039</button> <button class="btn ghost" data-review="${mine[at + 1] || ''}" ${at < mine.length - 1 ? '' : 'disabled'} aria-label="Tua mossa successiva">\u203a</button></span></div>
     <h2 class="turn">Hai giocato ${plyNum(p.review)}${fig(m.san)}${m.loss == null ? '' : m.loss ? `, <span class="t-${sevClass(m)}">${verdict(m).toLowerCase()}</span>` : ', <span class="t-l0">ottima</span>'}</h2>
     ${m.before ? `<p>${evalLine(m)}</p><p class="hint">${p.color === 'black' ? 'Valutazioni dal tuo lato: + \u00e8 meglio per te. ' : ''}Tocca una mossa per vederla sulla scacchiera.</p>` : ''}
+    <div class="two" role="group"><button data-act="alts" aria-pressed="${!p.why}">Cosa giocare</button><button data-act="why" aria-pressed="${!!p.why}">${m.sev >= 1 ? 'Perch\u00e9 \u00e8 un errore' : 'Come continua'}</button></div>
     ${inVar() ? '<button class="btn back" data-act="backReview">Torna alla posizione della sfida</button>' : ''}
   </div>
-  <div class="pbox"><h2><i class="key blue"></i>${b?.db === 'lichess' ? `Mosse dei giocatori ${esc(bandLabel())}` : 'Mosse dei maestri'}</h2>${b?.db === 'lichess' ? '<p class="hint">Nessun maestro \u00e8 arrivato a questa posizione.</p>' : ''}${book}</div>
-  ${m.opts?.length ? `<div class="pbox"><h2><i class="key green"></i>Linee del motore</h2>${m.opts.map((o, i) => lineHtml('e' + i, o.sans, `<b class="big">${fig(o.sans[0])}</b><span class="dim">${own(o.score)}${o.sans[0] === m.san ? ', la tua' : ''}</span>`)).join('')}</div>` : ''}
+  ${p.why ? whyHtml(m) : altsHtml()}
   <div class="pbox btns"><button class="btn" data-retry="${p.review - 1}">Riprova da qui</button></div>`;
+
+  function altsHtml() {
+    return `  <div class="pbox"><h2><i class="key blue"></i>${b?.db === 'lichess' ? `Mosse dei giocatori ${esc(bandLabel())}` : 'Mosse dei maestri'}</h2>${b?.db === 'lichess' ? '<p class="hint">Nessun maestro \u00e8 arrivato a questa posizione.</p>' : ''}${book}</div>
+  ${m.opts?.length ? `<div class="pbox"><h2><i class="key green"></i>Linee del motore</h2>${m.opts.map((o, i) => lineHtml('e' + i, o.sans, `<b class="big">${fig(o.sans[0])}</b><span class="dim">${own(o.score)}${o.sans[0] === m.san ? ', la tua' : ''}</span>`)).join('')}</div>` : ''}`;
+  }
+}
+
+function whyHtml(m) {
+  const r = replies();
+  if (new Chess(m.fen).isGameOver()) return '<div class="pbox"><p>La partita finisce qui.</p></div>';
+  if (!r) return `<div class="pbox"><p class="hint">${engine.failed ? 'Il motore non \u00e8 disponibile su questo browser.' : 'Il motore sta cercando le risposte\u2026'}</p></div>`;
+  const cost = m.sev >= 1 ? costText(m, r.rows[0]) : '';
+  return `<div class="pbox"><h2><i class="key red"></i>${m.sev >= 1 ? 'Come ti punisce l\u2019avversario' : 'Le risposte migliori dell\u2019avversario'}</h2>
+    ${cost ? `<p>${cost}</p>` : ''}
+    ${r.rows.filter((x) => x.sans.length).map((x, i) => lineHtml('r' + i, x.sans, `<b class="big">${fig(x.sans[0])}</b><span class="dim">arrivi a ${own(x.score)}</span>`)).join('')}
+    <p class="hint">Profondit\u00e0 ${r.depth}${r.cloud ? ', analisi cloud di Lichess' : r.done ? '' : ', in corso\u2026'}</p></div>`;
 }
 
 // Le tue mosse come pulsanti colorati
@@ -664,7 +783,7 @@ function barHtml(m) {
 
 const TABLE = { lichess: 'Giocatori Lichess', masters: 'Maestri' };
 function renderStats() {
-  $('tabs').innerHTML = [['all', 'Tutti'], ['masters', 'Maestri'], ['lichess', 'Lichess'], ['player', S.player ? esc(S.player) : 'Giocatore']]
+  $('tabs').html = [['all', 'Tutti'], ['masters', 'Maestri'], ['lichess', 'Lichess'], ['player', S.player ? esc(S.player) : 'Giocatore']]
     .map(([k, l]) => `<button data-tab="${k}" aria-pressed="${S.tab === k}">${l}</button>`).join('');
   renderPlayerForm();
   let shown = 0;
@@ -673,6 +792,7 @@ function renderStats() {
     const box = $('st-' + db);
     // Il giocatore scelto compare solo se ha partite in questa posizione (la sua scheda lo dice a parole)
     const empty = db === 'player' && S.tab === 'all' && !(s?.data?.moves?.length || s?.data?.error === 'limit');
+    box.classList.toggle('stale', !!s?.stale);
     box.hidden = !tabShows(db) || visFor(db) === 'never' || empty;
     if (box.hidden) continue;
     shown++;
@@ -700,7 +820,7 @@ function renderStats() {
         ${s.partial ? '<p class="note">Lichess sta ancora raccogliendo le partite: i numeri si aggiornano.</p>' : ''}
         ${rows.some((m) => m.n < min) ? `<p class="note">Sbiadite: meno di ${min} partite, percentuali poco affidabili.</p>` : ''}`;
     }
-    box.innerHTML = `<header>${head}</header>${s?.prev ? `<p class="note">Prima della tua mossa ${fig(s.mark)}</p>` : ''}${body}`;
+    box.html = `<header>${head}</header>${s?.prev ? `<p class="note">Prima della tua mossa ${fig(s.mark)}</p>` : ''}${body}`;
   }
   const none = $('stnone');
   none.hidden = shown > 0 || (S.tab === 'player' && !S.player);
@@ -711,7 +831,7 @@ function renderPlayerForm() {
   $('plform').hidden = S.tab !== 'player';
   if (document.activeElement !== $('plname')) $('plname').value = S.player;
   const me = auth.user?.name;
-  $('plopts').innerHTML = (S.player ? `<span class="dim">Partite giocate con</span>${seg('playerColor', [['auto', 'Chi muove'], ['white', 'Bianco'], ['black', 'Nero']])}` : '<span class="hint">Scrivi un username di Lichess per vedere le sue mosse in questa posizione. Quelli di Chess.com non funzionano.</span>')
+  $('plopts').html = (S.player ? `<span class="dim">Partite giocate con</span>${seg('playerColor', [['auto', 'Chi muove'], ['white', 'Bianco'], ['black', 'Nero']])}` : '<span class="hint">Scrivi un username di Lichess per vedere le sue mosse in questa posizione. Quelli di Chess.com non funzionano.</span>')
     + [...new Set([me, ...S.players].filter(Boolean))].filter((n) => n !== S.player).slice(0, 4).map((n) => `<button type="button" class="link" data-player="${esc(n)}">${n === me ? 'Le mie partite' : esc(n)}</button>`).join('')
     + (S.player ? '<button type="button" class="link" data-player="">Togli</button>' : '');
 }
@@ -740,13 +860,14 @@ function evalVisible() {
 
 function renderEval() {
   const on = evalVisible() && (!engine.failed || !!live?.cloud);
+  $('bmot').setAttribute('aria-pressed', S.exEval);
+  $('bmot').hidden = mode === 'practice';
   $('bar').hidden = !on;
   let s = live?.lines[0];
   if (mode === 'practice' && live?.fen !== curFen() && !live?.prev) s = null;
   if (mode !== 'practice' && live?.fen !== curFen()) s = null;
   const w = winPct(s);
-  $('barfill').style.height = (orientation === 'white' ? w : 100 - w) + '%';
-  $('barfill').style.setProperty('--w', (orientation === 'white' ? w : 100 - w) + '%');
+  $('barfill').style.setProperty('--w', ((orientation === 'white' ? w : 100 - w) / 100).toFixed(3));
   $('bar').dataset.o = orientation;
   $('barnum').textContent = s ? fmtScore(s).replace(/^[+\u2212]/, '') : '';
   $('barnum').className = s && (s.mate != null ? s.mate > 0 : s.cp >= 0) ? 'w' : 'b';
@@ -757,8 +878,8 @@ function renderEval() {
   box.hidden = !showLines;
   if (!showLines) return;
   const fen = curFen();
-  if (live?.fen !== fen) { box.innerHTML = `<div class="ev"><b>–</b><span>${over() ? 'Partita finita' : 'Stockfish 19 sta valutando…'}</span></div>`; return; }
-  box.innerHTML = `<div class="ev"><b>${fmtScore(live.lines[0])}</b><span>${live.cloud ? 'Analisi cloud di Lichess' : 'Stockfish 19'}<br>Profondità ${live.depth}</span></div>`
+  if (live?.fen !== fen) { box.html = `<div class="ev"><b>–</b><span>${over() ? 'Partita finita' : 'Stockfish 19 sta valutando…'}</span></div>${over() ? '' : '<div class="ln"><b>…</b></div>'.repeat(3)}`; return; }
+  box.html = `<div class="ev"><b>${fmtScore(live.lines[0])}</b><span>${live.cloud ? 'Analisi cloud di Lichess' : 'Stockfish 19'}<br>Profondità ${live.depth}</span></div>`
     + live.lines.map((l) => `<div class="ln"><b>${fmtScore(l)}</b><span>${pvSan(fen, l.pv, 8).map((m, i) => `<button data-pv="${i}">${fig(m.san)}</button>`).join(' ')}</span></div>`).join('');
 }
 
@@ -781,7 +902,7 @@ function renderMoves() {
   let h = '';
   for (let i = 0; i < cells.length; i += 2) h += `<div class="mr"><span class="num">${first + i / 2}</span>${cells[i]}${cells[i + 1] || ''}</div>`;
   const box = $('moves');
-  box.innerHTML = h || '<p class="dim">Muovi i pezzi, scegli una posizione salvata o incolla un FEN o un PGN.</p>';
+  box.html = h || '<p class="dim">Muovi i pezzi, scegli una posizione salvata o incolla un FEN o un PGN.</p>';
   const on = box.querySelector('.on');
   if (on) {
     const a = on.getBoundingClientRect(), b = box.getBoundingClientRect();
@@ -821,7 +942,7 @@ function renderLeft() {
     const rs = resFor(curFen(), myColor);
     const draft = favDraft && $('favname')?.value;
     const auto = titleText() === 'Posizione iniziale' ? '' : titleText();
-    el.innerHTML = `
+    el.html = `
     <section class="card">
       <h2>Sfida da questa posizione</h2>
       <div class="row"><label>Giochi con</label><span class="seg"><button data-color="white" aria-pressed="${myColor === 'white'}">Bianco</button><button data-color="black" aria-pressed="${myColor === 'black'}">Nero</button></span></div>
@@ -841,7 +962,7 @@ function renderLeft() {
       <form id="savefav"><input id="favname" maxlength="60" placeholder="Nome" aria-label="Nome della posizione" value="${esc(draft || auto)}"><button class="btn">Salva</button></form>
     </section>`;
   } else if (mode === 'practice') {
-    el.innerHTML = `
+    el.html = `
     <section class="card"><h2>Sfida in corso</h2>
       <div class="row"><label>Mosse</label>${stepper('target', 'Numero di mosse')}</div>
       <div class="row"><label>Avversario</label>${pick('source', sources(), 'Avversario')}</div>
@@ -851,7 +972,7 @@ function renderLeft() {
     </section>`;
   } else {
     const mine = P.main.map((m, i) => ({ ...m, ply: i + 1 })).filter((m) => m.by === 'me');
-    el.innerHTML = `<section class="card minecard"><h2>Le tue mosse</h2><ol class="rep">${mine.map((m) => `<li><button data-review="${m.ply}" class="${m.ply === P.review ? 'on' : ''}"><span class="n">${plyNum(m.ply)}</span><b>${fig(m.san)}</b><span class="dim">${m.best && m.best.uci !== m.uci && m.loss ? 'meglio ' + fig(m.best.san) : ''}</span><span class="r t-${sevClass(m)}">${m.loss == null ? '–' : m.loss ? '\u2212' + plain(m.loss) : 'ok'}</span></button></li>`).join('')}</ol>
+    el.html = `<section class="card minecard"><h2>Le tue mosse</h2><ol class="rep">${mine.map((m) => `<li><button data-review="${m.ply}" class="${m.ply === P.review ? 'on' : ''}"><span class="n">${plyNum(m.ply)}</span><b>${fig(m.san)}</b><span class="dim">${m.best && m.best.uci !== m.uci && m.loss ? 'meglio ' + fig(m.best.san) : ''}</span><span class="r t-${sevClass(m)}">${m.loss == null ? '–' : m.loss ? '\u2212' + plain(m.loss) : 'ok'}</span></button></li>`).join('')}</ol>
     <p class="hint"><a href="https://lichess.org/analysis/standard/${encodeURI(curFen()).replace(/%20/g, '_')}?color=${P.color}" target="_blank" rel="noopener">Apri questa posizione su Lichess</a></p></section>`;
   }
   if (focus) el.querySelector(`[data-num="${focus}"]`)?.focus();
@@ -859,7 +980,7 @@ function renderLeft() {
 
 function renderPrac() {
   const el = $('prac');
-  if (mode === 'explore') { el.innerHTML = ''; return; }
+  if (mode === 'explore') { el.html = ''; return; }
   if (mode === 'report') return renderReport(el);
   const p = P;
   const l = p.last;
@@ -868,7 +989,7 @@ function renderPrac() {
   const a = st.last?.retried ? st.last.b : st.last?.a;
   const left = st.last ? Math.max(0, Math.min(100, (100 * (a - st.limit)) / Math.max(0.1, st.peak - st.limit))) : 100;
   const mine = G.moves.filter((x) => x.by === 'me');
-  el.innerHTML = `
+  el.html = `
     <div class="pbox">
       <h2 class="turn">${p.done ? 'Calcolo il risultato…' : myTurn() ? 'Tocca a te' : 'Risponde l’avversario…'}</h2>
       <div class="steps" style="--n:${p.target}">${Array.from({ length: p.target }, (_, i) => `<i class="${mine[i] ? 'did ' + (showEval ? sevClass(mine[i]) : '') : ''}"></i>`).join('')}</div>
@@ -895,8 +1016,8 @@ function feedback(m) {
 
 function renderReport(el) {
   const p = P;
-  if (p.review) { el.innerHTML = reviewHtml(); return; }
-  if (p.browse) { el.innerHTML = browseHtml(); return; }
+  if (p.review) { el.html = reviewHtml(); return; }
+  if (p.browse) { el.html = browseHtml(); return; }
   const mine = p.main.map((m, i) => ({ ...m, ply: i + 1 })).filter((m) => m.by === 'me');
   const bad = mine.filter((m) => m.sev >= 2);
   const rated = mine.filter((m) => m.loss != null);
@@ -907,7 +1028,7 @@ function renderReport(el) {
   const sel = G.moves[G.ply - 1];
   const why = p.passed ? '' : !p.complete ? 'Sfida interrotta.' : p.unrated ? 'Alcune mosse non sono state valutate.'
     : `Con ${fig(broke.san)} sei sceso da ${own(broke.before)} a ${own(broke.after)}: il limite era ${num1(broke.limit)}.${broke.missed ? ' Era un\u2019occasione da sfruttare.' : ''}${p.st.breaks.length > 1 ? ` \u00c8 successo ${p.st.breaks.length} volte.` : ''}`;
-  el.innerHTML = `
+  el.html = `
   <div class="pbox verdict ${p.passed ? 'ok' : 'ko'}">
     <h2>${p.passed ? 'Sfida superata' : 'Sfida non superata'}</h2>
     ${why ? `<p>${why}</p>` : ''}
@@ -960,8 +1081,8 @@ function render() {
 function update() {
   saveLine();
   render();
-  analyzeExplore();
   loadStats();
+  analyzeExplore();
 }
 
 function go(ply) {
@@ -978,7 +1099,7 @@ const VIS = [['always', 'Sempre'], ['after', 'Dopo la mossa'], ['never', 'Mai']]
 const YN = [[true, 'S\u00ec'], [false, 'No']];
 function renderSettings() {
   const r = (l, c, note) => `<div class="row wrap"><label>${l}</label>${c}${note ? `<p class="hint">${note}</p>` : ''}</div>`;
-  $('settings').querySelector('.body').innerHTML = `
+  $('settings').querySelector('.body').html = `
   <h3>Durante la sfida mostra</h3>
   ${r('Mosse dei maestri', seg('prMasters', VIS))}${r('Mosse Lichess', seg('prLichess', VIS))}${r('Mosse del giocatore scelto', seg('prPlayer', VIS))}${r('Valutazione', seg('prEval', VIS))}${r('Mossa migliore', seg('prArrow', VIS), '\u00abDopo la mossa\u00bb mostra i dati della posizione in cui hai appena giocato, non di quella attuale.')}
   <h3>Mentre esplori mostra</h3>
@@ -1096,7 +1217,10 @@ const ACT = {
   again: () => retryFrom(P.from),
   closeReview,
   backLine() { backToGame(varBase()); update(); },
-  backReview() { backToGame(P.review - 1); update(); },
+  backReview() { backToGame(tabBase()); update(); },
+  why() { P.why = true; backToGame(tabBase()); update(); bringUp('.two'); },
+  alts() { P.why = false; backToGame(tabBase()); update(); bringUp('.two'); },
+  engine() { S.exEval = !S.exEval; changed('exEval'); toast(S.exEval ? 'Motore acceso.' : 'Motore spento.'); },
   leave: () => leaveReport(),
   reset() { if (mode === 'practice') return toast('Prima interrompi la sfida.'); mode = 'explore'; P = null; setLine(START, []); opening = null; myColor = orientation = 'white'; update(); },
   flip() { orientation = other(orientation); if (mode === 'explore') { myColor = orientation; saveLine(); renderSide(); } renderBoard(); renderEval(); },
@@ -1132,10 +1256,8 @@ document.addEventListener('click', (e) => {
     update();
   } else if (d.delfav) { favs = favs.filter((x) => x.id !== d.delfav); store.set('favs', favs); renderSide(); }
   else if (d.ply) {
-    const m = G.moves[d.ply - 1];
-    if (mode === 'report' && m === P.main[d.ply - 1] && m.sev >= 1) openReview(+d.ply);
-    else go(+d.ply);
-  } else if (d.review) openReview(+d.review);
+    go(+d.ply);
+  } else if (d.review) openReview(+d.review, d.why ? true : t.closest('.rvtop') ? P.why : false);
   else if (d.play) showLine(lineOf(d.play), 0, true);
   else if (d.line) showLine(lineOf(d.line), +d.k);
   else if (d.retry) retryFrom(+d.retry);
@@ -1177,6 +1299,7 @@ document.addEventListener('submit', async (e) => {
   }
 });
 function setNum(k, v) {
+  $('left')._h = $('settings').querySelector('.body')._h = null; // il campo torna al valore valido
   const [a, b] = NUM[k];
   v = Math.round((Number.isFinite(v) ? v : DEFAULTS[k]) * 10) / 10;
   if (k === 'target') v = Math.round(v);

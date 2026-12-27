@@ -58,7 +58,7 @@ export const auth = {
       const user = { name: a.username, blitz: a.perfs?.blitz?.rating, rapid: a.perfs?.rapid?.rating };
       store.set('token', token);
       store.set('user', user);
-      cache.clear();
+      cache.clear(); ready.clear();
       return { user };
     } catch {
       return { error: 'Lichess non raggiungibile, riprova.' };
@@ -69,7 +69,7 @@ export const auth = {
     const t = this.token;
     store.del('token');
     store.del('user');
-    cache.clear();
+    cache.clear(); ready.clear();
     if (t) fetch(API + 'api/token', { method: 'DELETE', headers: { Authorization: 'Bearer ' + t } }).catch(() => {});
   },
 };
@@ -122,6 +122,12 @@ export async function suggestPlayers(term) {
   } catch { return []; }
 }
 
+const ready = new Map(); // risposte gia' arrivate
+const keyOf = (db, fen, { ratings = [], speeds = [], player = '', color }) =>
+  [db, posKey(fen), db === 'lichess' ? speeds + '|' + ratings : db === 'player' ? [player.toLowerCase(), color, speeds] : ''].join('#');
+// Quello che sappiamo gia', senza aspettare
+export const known = (db, fen, opt) => ready.get(keyOf(db, fen, opt));
+
 // Restituisce {total, moves, opening} oppure {error: 'auth'|'limit'|'net'|'abort'}
 export async function explorer(db, fen, { ratings = [], speeds = [], player, color, signal, onPartial } = {}) {
   if (db !== 'masters' && !auth.token) return { error: 'auth' };
@@ -139,7 +145,7 @@ export async function explorer(db, fen, { ratings = [], speeds = [], player, col
     p.set('modes', 'rated,casual');
     p.set('speeds', (speeds.length ? speeds : ALL_SPEEDS).join(','));
   }
-  const key = [db, posKey(fen), db === 'lichess' ? speeds + '|' + ratings : db === 'player' ? [player.toLowerCase(), color, speeds] : ''].join('#');
+  const key = keyOf(db, fen, { ratings, speeds, player, color });
   if (cache.has(key)) return cache.get(key);
   if (Date.now() < blockedUntil) return { error: 'limit' };
 
@@ -157,6 +163,7 @@ export async function explorer(db, fen, { ratings = [], speeds = [], player, col
   cache.set(key, job);
   const res = await job;
   if (res.error) cache.delete(key);
+  else ready.set(key, res);
   return res;
 }
 
